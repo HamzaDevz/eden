@@ -1,7 +1,8 @@
 #!/system/bin/sh
 # Run as root at every boot by AYN's pservice through /data/boot_start.sh: keeps xboxd running and
-# records the dock's link. "boot.sh install", run by build.sh through RootCmd, installs the files
-# build.sh pushed and restarts everything, so nothing has to be run by hand on the console.
+# records the dock's link, and starts update.sh (tools/odin3/updates). "boot.sh install", run by
+# build.sh or updates/install.sh through RootCmd, installs the files they pushed and restarts
+# everything when xboxd or boot.sh changed, so nothing has to be run by hand on the console.
 D=/data/adb/odin3
 L=/data/local/tmp/odin3
 FIRMWARE=/data/media/0/Android/data/com.miHoYo.Yuanshen.relWithDebInfo/files/xbox_dongle
@@ -11,7 +12,10 @@ log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> $L/boot.log; }
 
 if [ "$1" = install ]; then
     mkdir -p $D
-    for f in xboxd boot.sh; do
+    restart=
+    for f in xboxd boot.sh update.sh; do
+        [ -f $L/$f ] || continue
+        cmp -s $L/$f $D/$f || { [ $f = update.sh ] || restart=1; }
         cp $L/$f $D/$f.new && mv -f $D/$f.new $D/$f && rm $L/$f
     done
     for f in $FIRMWARE/xone_dongle_*.bin; do
@@ -21,8 +25,10 @@ if [ "$1" = install ]; then
     chmod -R go-rwx $D
     echo "sh $D/boot.sh" > /data/boot_start.sh
     chmod 700 /data/boot_start.sh
-    log "Installed xboxd $(md5sum $D/xboxd | cut -c1-8)"
-    exec sh $D/boot.sh
+    log "Installed xboxd $(md5sum $D/xboxd | cut -c1-8), update.sh $(md5sum $D/update.sh 2>/dev/null | cut -c1-8)"
+    # A new update.sh alone is picked up at the next boot: the pads stay connected
+    [ -n "$restart" ] && exec sh $D/boot.sh
+    exit 0
 fi
 if [ "$1" != run ]; then
     setsid sh "$0" run < /dev/null > /dev/null 2>&1 &
@@ -36,6 +42,9 @@ pkill -x xboxd
 echo $$ > $L/boot.pgid
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 log "Started"
+# The published emulator builds (tools/odin3/updates): update.sh detaches into its own session, so
+# reinstalling boot.sh does not cut an install halfway
+[ -f $D/update.sh ] && sh $D/update.sh
 
 while :; do
     [ "$(stat -c %s $L/xboxd.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv $L/xboxd.log $L/xboxd.log.1

@@ -1,0 +1,13 @@
+# Apps the Odin 3 updates at boot (publish.sh refuses any other).
+# package  fork (HamzaDevz/<fork>, "-" for an official app)  activity ES-DE starts  signer SHA-256 (the installed one)
+com.miHoYo.Yuanshen.relWithDebInfo eden org.yuzu.yuzu_emu.activities.EmulationActivity 9d09b2001be0dde93ea0444c536b72270fab3eb1a2fccfd56e1a3c46cc0d7af1
+org.vita3k.emulator.odin3 Vita3K org.vita3k.emulator.Emulator 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+aenu.aps3e.odin3 aps3e aenu.aps3e.EmulatorActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+com.izzy2lost.x1box.odin3 xemu com.izzy2lost.x1box.LauncherActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+info.cemu.cemu.odin3 Cemu info.cemu.cemu.emulation.EmulationActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+com.armsx2.odin3 ARMSX2 com.armsx2.MainActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+org.azahar_emu.azahar.odin3 azahar org.citra.citra_emu.activities.EmulationActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+org.dolphinemu.dolphinemu.odin3 dolphin org.dolphinemu.dolphinemu.ui.main.TvMainActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
+com.flycast.emulator.odin3 flycast com.flycast.emulator.MainActivity d9b35df8848450f2306b00b9800f5332af465adfc180a8726206dd9d7b0c61fc
+org.ppsspp.ppsspp - org.ppsspp.ppsspp.PpssppActivity c5342629df16762391907b3297aad122b4c1a8a9e608dfb94217a08e3bbf13a2
+me.magnum.melonds - me.magnum.melonds.ui.emulator.EmulatorActivity 0493bb8749289f0304cc868489dd68b930c19ccc4dce2da876bfe6b9bdbabebc

@@ -109,8 +109,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ccache zsh > /dev/null
           (yes 2> /dev/null || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;30.0.16248370" "build-tools;36.1.0" > /dev/null || true
+            "ndk;30.0.16248370" "cmake;3.31.6" "build-tools;36.1.0" > /dev/null || true
           test -f "$ANDROID_HOME/ndk/30.0.16248370/source.properties"
+          test -x "$ANDROID_HOME/cmake/3.31.6/bin/cmake"
           test -x "$ANDROID_HOME/build-tools/36.1.0/aapt2"
 
       - name: Build the Odin 3 APK

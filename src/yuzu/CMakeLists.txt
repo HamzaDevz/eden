@@ -223,8 +223,6 @@ add_executable(yuzu
     util/runtime_cheat_menu.h
     util/sequence_dialog/sequence_dialog.cpp
     util/sequence_dialog/sequence_dialog.h
-    util/url_request_interceptor.cpp
-    util/url_request_interceptor.h
     util/util.cpp
     util/util.h
 
@@ -419,6 +417,9 @@ endif()
 
 target_link_libraries(yuzu PRIVATE hydro::carbon jacinth::jacinth)
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
+if (ENABLE_WEB_SERVICE)
+    target_link_libraries(yuzu PRIVATE web_service)
+endif()
 target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)
@@ -439,6 +440,10 @@ if (YUZU_USE_QT_MULTIMEDIA)
 endif ()
 
 if (YUZU_USE_QT_WEB_ENGINE)
+    target_sources(yuzu PRIVATE
+        util/url_request_interceptor.cpp
+        util/url_request_interceptor.h)
+
     target_link_libraries(yuzu PRIVATE Qt6::WebEngineCore Qt6::WebEngineWidgets)
     target_compile_definitions(yuzu PRIVATE YUZU_USE_QT_WEB_ENGINE)
 endif ()

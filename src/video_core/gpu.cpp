@@ -15,12 +15,9 @@
 #include "common/assert.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
-#include "core/core.h"
-#include "core/core_timing.h"
-#include "core/frontend/emu_window.h"
-#include "core/frontend/graphics_context.h"
-#include "core/hle/service/nvdrv/nvdata.h"
-#include "core/perf_stats.h"
+#include "common/frontend/emu_window.h"
+#include "common/frontend/graphics_context.h"
+#include "common/nvnflinger/nvdata.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/control/scheduler.h"
@@ -32,6 +29,7 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
+#include "video_core/host.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/memory_manager.h"
@@ -54,7 +52,7 @@ constexpr u64 GpuClockMultiplier(Settings::GpuClock clock) {
 } // Anonymous namespace
 
 struct GPU::Impl {
-    explicit Impl(Core::System& system_, bool is_async_, bool use_nvdec_)
+    explicit Impl(VideoCore::Host& system_, bool is_async_, bool use_nvdec_)
         : system{system_}
         , gpu_thread{system_}
         , use_nvdec{use_nvdec_}
@@ -62,7 +60,12 @@ struct GPU::Impl {
         , is_async{is_async_}
     {}
 
-    ~Impl() = default;
+    ~Impl() {
+        // The renderer must go before the channels and the scheduler (declared after it):
+        // ~RasterizerVulkan submits its last work, which marks the dirty flags of the bound
+        // channel's Maxwell3D state.
+        renderer.reset();
+    }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
         auto channel_state = std::make_shared<Tegra::Control::ChannelState>(channel_id);
@@ -78,6 +81,9 @@ struct GPU::Impl {
             bound_channel = channel_id;
             current_channel = it->second.get();
             renderer->ReadRasterizer()->BindChannel(*current_channel);
+            if (!pending_release.empty()) {
+                ReleasePendingChannels();
+            }
         }
     }
 
@@ -96,7 +102,45 @@ struct GPU::Impl {
     }
 
     void ReleaseChannel(Control::ChannelState& to_release) {
-        UNIMPLEMENTED();
+        // (At shutdown the GPU thread has stopped and everything goes anyway)
+        if (shutting_down) {
+            return;
+        }
+        gpu_thread.ReleaseChannel(to_release.bind_id, is_async);
+    }
+
+    /// The guest closed the channel: the caches drop their per-channel state (the texture cache's
+    /// descriptor tables are up to 64 MiB a channel; before, a program that opens channels again
+    /// kept every one of them). On the GPU thread, after the commands the channel submitted. The
+    /// caches keep the channel while it is the current one (the guest's unmaps after closing it
+    /// still go through it): it goes once another channel is bound.
+    void ReleaseChannelOnGPUThread(s32 channel_id) {
+        if (!channels.contains(channel_id)) {
+            return;
+        }
+        scheduler.RemoveChannel(channel_id);
+        pending_release.push_back(channel_id);
+        ReleasePendingChannels();
+    }
+
+    void ReleasePendingChannels() {
+        std::erase_if(pending_release, [this](s32 channel_id) {
+            if (channel_id == bound_channel) {
+                return false;
+            }
+            const auto it = channels.find(channel_id);
+            if (it == channels.end()) {
+                return true;
+            }
+            std::shared_ptr<Control::ChannelState> released = std::move(it->second);
+            channels.erase(it);
+            if (released->initialized) {
+                renderer->ReadRasterizer()->ReleaseChannel(channel_id);
+            }
+            // Kept, with its memory manager: the caches still list its address space by pointer
+            released_channels.push_back(std::move(released));
+            return true;
+        });
     }
 
     /// Binds a renderer to the GPU.
@@ -165,12 +209,12 @@ struct GPU::Impl {
     }
 
     [[nodiscard]] u64 GetTicks() const {
-        const u64 gpu_tick = system.CoreTiming().GetGPUTicks();
+        const u64 gpu_tick = system.GPUTicks();
         return gpu_tick / GpuClockMultiplier(Settings::values.gpu_clock.GetValue());
     }
 
     void RendererFrameEndNotify() {
-        system.GetPerfStats().EndGameFrame();
+        system.EndGameFrame();
     }
 
     /// Performs any additional setup necessary in order to begin GPU emulation.
@@ -182,6 +226,7 @@ struct GPU::Impl {
     }
 
     void NotifyShutdown() {
+        shutting_down = true;
         gpu_thread.NotifyShutdown();
         std::unique_lock lk{sync_mutex};
         shutting_down.store(true, std::memory_order::relaxed);
@@ -306,7 +351,7 @@ struct GPU::Impl {
         return out;
     }
 
-    Core::System& system;
+    VideoCore::Host& system;
 
     // Destruction of thread must be done before all (non trivial)
     // previous members has been destroyed
@@ -344,6 +389,10 @@ struct GPU::Impl {
     ::Common::unordered_map<s32, std::shared_ptr<Tegra::Control::ChannelState>> channels;
     Tegra::Control::ChannelState* current_channel;
     s32 bound_channel{-1};
+    /// Closed channels the caches still hold as the current one (see ReleaseChannelOnGPUThread)
+    std::vector<s32> pending_release;
+    /// Channels the guest closed (see ReleaseChannelOnGPUThread)
+    std::vector<std::shared_ptr<Control::ChannelState>> released_channels;
 
     std::deque<size_t> free_swap_counters;
     std::deque<size_t> request_swap_counters;
@@ -351,7 +400,7 @@ struct GPU::Impl {
     u64 pending_composite_fence{};
 };
 
-GPU::GPU(Core::System& system, bool is_async, bool use_nvdec)
+GPU::GPU(VideoCore::Host& system, bool is_async, bool use_nvdec)
     : impl{std::make_unique<Impl>(system, is_async, use_nvdec)}
 {}
 
@@ -371,6 +420,10 @@ void GPU::BindChannel(s32 channel_id) {
 
 void GPU::ReleaseChannel(Control::ChannelState& to_release) {
     impl->ReleaseChannel(to_release);
+}
+
+void GPU::ReleaseChannelOnGPUThread(s32 channel_id) {
+    impl->ReleaseChannelOnGPUThread(channel_id);
 }
 
 void GPU::InitAddressSpace(Tegra::MemoryManager& memory_manager) {

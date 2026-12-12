@@ -61,7 +61,7 @@
 #include "core/memory.h"
 #include "core/tools/game_bridge.h"
 #include "common/settings.h"
-#include "core/frontend/framebuffer_layout.h"
+#include "common/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"

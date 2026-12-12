@@ -4,11 +4,21 @@
 // SPDX-FileCopyrightText: Copyright 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+module;
+
+#include <stop_token>
+
 #include "common/logging.h"
-#include "web_service/announce_room_json.h"
-#include "web_service/web_backend.h"
+#include "common/settings.h"
+
+#include "common/announce_multiplayer_room.h"
 
 import jacinth;
+
+module web_service;
+
+import :announce;
+import :backend;
 
 namespace AnnounceMultiplayerRoom {
 
@@ -130,6 +140,11 @@ void RoomJson::Delete() {
             client.DeleteJson(std::format("/lobby/{}", room_id), "");
         });
     }
+}
+
+std::unique_ptr<AnnounceMultiplayerRoom::Backend> MakeRoomJsonBackend() {
+    return std::make_unique<RoomJson>(Settings::values.web_api_url.GetValue(),
+                                      Settings::values.eden_username.GetValue());
 }
 
 } // namespace WebService

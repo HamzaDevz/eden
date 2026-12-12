@@ -89,9 +89,6 @@ endif()
 # Vulkan stuff
 AddDependentPackages(vulkan-headers vulkan-utility-libraries)
 
-# frozen
-AddJsonPackage(frozen)
-
 # DiscordRPC
 if (USE_DISCORD_PRESENCE)
     if (ARCHITECTURE_arm64)
@@ -103,6 +100,10 @@ if (USE_DISCORD_PRESENCE)
     if (DiscordRPC_ADDED)
         target_include_directories(discord-rpc INTERFACE ${DiscordRPC_SOURCE_DIR}/include)
         add_library(DiscordRPC::discord-rpc ALIAS discord-rpc)
+
+        if (NOT CXX_CL)
+            target_compile_options(discord-rpc PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w>)
+        endif()
     endif()
 endif()
 
@@ -131,6 +132,10 @@ if(ENABLE_CUBEB)
                 /wd4456
                 /wd4458
             )
+        endif()
+
+        if (NOT CXX_CL)
+            target_compile_options(cubeb PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w>)
         endif()
     endif()
 
@@ -275,18 +280,16 @@ if (VulkanMemoryAllocator_ADDED)
     endif()
 endif()
 
-# FFMpeg
-if (YUZU_USE_EXTERNAL_FFMPEG OR YUZU_USE_BUNDLED_FFMPEG)
-    add_subdirectory(ffmpeg)
+# ffmpeg
+add_subdirectory(ffmpeg)
 
-    set(FFmpeg_PATH "${FFmpeg_PATH}" PARENT_SCOPE)
-    set(FFmpeg_LDFLAGS "${FFmpeg_LDFLAGS}" PARENT_SCOPE)
-    set(FFmpeg_LIBRARIES "${FFmpeg_LIBRARIES}" PARENT_SCOPE)
-    set(FFmpeg_LIBRARY_DIR "${FFmpeg_LIBRARY_DIR}" PARENT_SCOPE)
-    set(FFmpeg_INCLUDE_DIR "${FFmpeg_INCLUDE_DIR}" PARENT_SCOPE)
+set(FFmpeg_PATH "${FFmpeg_PATH}" PARENT_SCOPE)
+set(FFmpeg_LDFLAGS "${FFmpeg_LDFLAGS}" PARENT_SCOPE)
+set(FFmpeg_LIBRARIES "${FFmpeg_LIBRARIES}" PARENT_SCOPE)
+set(FFmpeg_LIBRARY_DIR "${FFmpeg_LIBRARY_DIR}" PARENT_SCOPE)
+set(FFmpeg_INCLUDE_DIR "${FFmpeg_INCLUDE_DIR}" PARENT_SCOPE)
 
-    message(STATUS "FFmpeg Libraries: ${FFmpeg_LIBRARIES}")
-endif()
+message(STATUS "FFmpeg Libraries: ${FFmpeg_LIBRARIES}")
 
 # TZDB (Time Zone Database)
 add_subdirectory(nx_tzdb)
@@ -305,6 +308,11 @@ endif()
 
 if (ANDROID AND ARCHITECTURE_arm64)
     AddJsonPackage(libadrenotools)
+
+    # internal adrenotools targets
+    foreach(target gsl_alloc_hook file_redirect_hook main_hook hook_impl adrenotools linkernsbypass)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w>)
+    endforeach()
 endif()
 
 AddJsonPackage(gamemode)

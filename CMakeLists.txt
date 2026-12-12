@@ -18,7 +18,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # force cmdlines to use rsp files to avoid 8191 char limit on winblows
-if (CMAKE_GENERATOR MATCHES "Ninja" AND WIN32)
+if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_HOST_WIN32)
     set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
 endif()
 
@@ -202,13 +202,8 @@ endif()
 
 # Set runtime library to MD/MDd for all configurations
 if(MSVC)
-    if (YUZU_USE_BUNDLED_QT AND ARCHITECTURE_arm64)
-        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        set(libflag MT)
-    else()
-        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
-        set(libflag MD)
-    endif()
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    set(libflag MD)
 
     # Force all projects (including external dependencies) to use the same runtime
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /${libflag}")
@@ -236,7 +231,6 @@ option(YUZU_USE_BUNDLED_SDL3 "Download bundled SDL3 build" ${EXT_DEFAULT})
 
 # ffmpeg
 option(YUZU_USE_BUNDLED_FFMPEG "Download bundled FFmpeg" ${EXT_DEFAULT})
-cmake_dependent_option(YUZU_USE_EXTERNAL_FFMPEG "Build FFmpeg from external source" "${SOLARIS}" "NOT WIN32 AND NOT ANDROID" OFF)
 
 # sirit
 set(BUNDLED_SIRIT_DEFAULT OFF)
@@ -389,7 +383,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 
-find_package(RenderDoc MODULE)
+if (NOT CMAKE_CROSSCOMPILING)
+    find_package(RenderDoc MODULE)
+endif()
 
 # openssl funniness
 if (YUZU_USE_BUNDLED_OPENSSL)
@@ -437,6 +433,10 @@ if (Boost_ADDED)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-fallthrough>)
     endif()
+
+    if (NOT CXX_CL)
+        target_compile_options(boost_process PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w>)
+    endif()
 endif()
 
 # lz4
@@ -452,6 +452,10 @@ AddJsonPackage(zstd)
 if (zstd_ADDED)
     add_library(zstd::zstd ALIAS libzstd_static)
     add_library(zstd::libzstd ALIAS libzstd_static)
+
+    if (NOT CXX_CL)
+        target_compile_options(libzstd_static PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w>)
+    endif()
 endif()
 
 if (NOT YUZU_STATIC_ROOM)
@@ -471,6 +475,10 @@ if (NOT YUZU_STATIC_ROOM)
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-function-declaration>
             )
         endif()
+
+        if (NOT CXX_CL)
+            target_compile_options(opus PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w>)
+        endif()
     endif()
 
     if (NOT TARGET Opus::opus)
@@ -481,13 +489,6 @@ endif()
 if(NOT TARGET Boost::headers)
     AddJsonPackage(boost_headers)
 endif()
-
-# List of all FFmpeg components required
-set(FFmpeg_COMPONENTS
-    avcodec
-    avfilter
-    avutil
-    swscale)
 
 # This function should be passed a list of all files in a target. It will automatically generate
 # file groups following the directory hierarchy, so that the layout of the files in IDEs matches the
@@ -553,7 +554,6 @@ if (NOT YUZU_STATIC_ROOM)
     find_package(SimpleIni)
     find_package(sirit)
     find_package(gamemode)
-    find_package(frozen)
 
     if (ARCHITECTURE_riscv64)
         find_package(biscuit)
@@ -583,7 +583,12 @@ endif()
 # Qt stuff
 if (ENABLE_QT)
     if (YUZU_USE_BUNDLED_QT)
-        AddQt(Eden-CI/Qt 6.11.1)
+        AddJsonPackage(NAME qt MODULE_PATH)
+
+        # allow cross comp targets to use this outside the sysroot
+        if (CMAKE_FIND_ROOT_PATH_MODE_PACKAGE STREQUAL "ONLY" AND Qt6_SOURCE_DIR)
+            list(PREPEND CMAKE_FIND_ROOT_PATH "${Qt6_SOURCE_DIR}")
+        endif()
     else()
         message(STATUS "Using system Qt")
         if (NOT Qt6_DIR)
@@ -640,20 +645,14 @@ if (ENABLE_QT)
     # Qt6 sets cxx_std_17 and we need to undo that
     set_target_properties(Qt6::Platform PROPERTIES INTERFACE_COMPILE_FEATURES "")
 
+    if (CMAKE_CROSSCOMPILING)
+        include(QtHostExecutables)
+    endif()
+
     ## Qt Externals ##
 
     # QuaZip
     AddJsonPackage(quazip)
-endif()
-
-if (NOT YUZU_STATIC_ROOM AND NOT (YUZU_USE_BUNDLED_FFMPEG OR YUZU_USE_EXTERNAL_FFMPEG))
-    # Use system installed FFmpeg
-    find_package(FFmpeg REQUIRED QUIET COMPONENTS ${FFmpeg_COMPONENTS})
-
-    # TODO(crueter): Version
-    set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_NAMES FFmpeg)
-    set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_SHAS "unknown (system)")
-    set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_URLS "https://github.com/FFmpeg/FFmpeg")
 endif()
 
 if (WIN32 AND YUZU_CRASH_DUMPS)
@@ -699,6 +698,19 @@ if (MSVC AND CXX_CLANG)
         IMPORTED_LOCATION "${LIB_PATH}")
 
     link_libraries(llvm-mingw-runtime)
+endif()
+
+# Adjustments for macOS cross-comp
+if (APPLE AND CMAKE_CROSSCOMPILING)
+    AddJsonPackage(macos-llvm-rt)
+    set(LIB_PATH "${macos-llvm-rt_SOURCE_DIR}/libclang_rt.osx.a")
+
+    add_library(macos-llvm-rt STATIC IMPORTED)
+    set_target_properties(macos-llvm-rt PROPERTIES
+        IMPORTED_LOCATION "${LIB_PATH}")
+
+    link_libraries(macos-llvm-rt)
+
 endif()
 
 add_subdirectory(src)

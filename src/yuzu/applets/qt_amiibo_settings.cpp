@@ -9,14 +9,14 @@
 #include "input_common/drivers/virtual_amiibo.h"
 #include "input_common/main.h"
 #include "ui_qt_amiibo_settings.h"
-#include "web_service/web_result.h"
-
-#ifdef ENABLE_WEB_SERVICE
-#include "web_service/web_backend.h"
-#endif
+#include "common/web_result.h"
 
 #include "yuzu/applets/qt_amiibo_settings.h"
 #include "yuzu/main_window.h"
+
+#ifdef ENABLE_WEB_SERVICE
+import web_service;
+#endif
 
 import jacinth;
 

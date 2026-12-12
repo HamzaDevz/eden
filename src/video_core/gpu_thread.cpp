@@ -8,19 +8,19 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "common/frontend/graphics_context.h"
 #include "common/trace.h"
-#include "core/core.h"
-#include "core/frontend/graphics_context.h"
 #include "video_core/control/scheduler.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
+#include "video_core/host.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
 
 namespace VideoCommon::GPUThread {
 
-ThreadManager::ThreadManager(Core::System& system_)
+ThreadManager::ThreadManager(VideoCore::Host& system_)
     : system{system_}
 {}
 
@@ -50,6 +50,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                 renderer.ReadRasterizer()->FlushRegion(flush->addr, flush->size);
             } else if (const auto* invalidate = std::get_if<InvalidateRegionCommand>(&next.data)) {
                 renderer.ReadRasterizer()->OnCacheInvalidation(invalidate->addr, invalidate->size);
+            } else if (const auto* release = std::get_if<ReleaseChannelCommand>(&next.data)) {
+                system.GPU().ReleaseChannelOnGPUThread(release->channel);
             } else {
                 ASSERT(false);
             }
@@ -77,6 +79,10 @@ void ThreadManager::FlushRegion(DAddr addr, u64 size, bool is_async) {
 
 void ThreadManager::TickGPU(bool is_async) {
     PushCommand(GPUTickCommand(), false, is_async);
+}
+
+void ThreadManager::ReleaseChannel(s32 channel, bool is_async) {
+    PushCommand(ReleaseChannelCommand(channel), false, is_async);
 }
 
 void ThreadManager::InvalidateRegion(DAddr addr, u64 size) {

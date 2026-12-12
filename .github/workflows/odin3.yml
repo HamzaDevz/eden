@@ -107,7 +107,7 @@ jobs:
       - name: Android SDK packages
         if: steps.up.outputs.merge != 'none'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ccache zsh > /dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache glslang-tools zsh > /dev/null
           (yes 2> /dev/null || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;30.0.16248370" "cmake;3.31.6" "build-tools;36.1.0" > /dev/null || true
           test -f "$ANDROID_HOME/ndk/30.0.16248370/source.properties"

@@ -10,6 +10,5 @@ org.azahar_emu.azahar.odin3 azahar org.citra.citra_emu.activities.EmulationActiv
 org.dolphinemu.dolphinemu.odin3 dolphin org.dolphinemu.dolphinemu.ui.main.TvMainActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
 com.flycast.emulator.odin3 flycast com.flycast.emulator.MainActivity d9b35df8848450f2306b00b9800f5332af465adfc180a8726206dd9d7b0c61fc
 org.ppsspp.ppsspp - org.ppsspp.ppsspp.PpssppActivity c5342629df16762391907b3297aad122b4c1a8a9e608dfb94217a08e3bbf13a2
-me.magnum.melonds - me.magnum.melonds.ui.emulator.EmulatorActivity 0493bb8749289f0304cc868489dd68b930c19ccc4dce2da876bfe6b9bdbabebc
 me.magnum.melondualds.odin3 WatermelonDS me.magnum.melonds.ui.emulator.EmulatorActivity 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393
 fr.odin3.update eden fr.odin3.update.Main 019338b7a07cea42cc845d4c275f8b9749d35f8e92a6e5009aa71cbd9cfcd393

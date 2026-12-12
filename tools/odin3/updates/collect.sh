@@ -14,8 +14,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 gh release download $MTAG -R $OWNER/$MREPO -p manifest.txt -D $tmp
 cp $tmp/manifest.txt $tmp/before.txt
-status=0
-refuse() { print -u2 "refused: $fork $tag: $*"; status=1 }
+rc=0
+refuse() { print -u2 "refused: $fork $tag: $*"; rc=1 }
 
 for fork in $(awk '!/^#/ && NF >= 4 && $2 != "-" && $2 != "'$MREPO'" { print $2 }' $D/apps.txt | sort -u); do
   tag=$(gh release list -R $OWNER/$fork -L 100 --json tagName,createdAt \
@@ -52,4 +52,4 @@ for fork in $(awk '!/^#/ && NF >= 4 && $2 != "-" && $2 != "'$MREPO'" { print $2 
 done
 
 cmp -s $tmp/before.txt $tmp/manifest.txt || gh release upload $MTAG -R $OWNER/$MREPO --clobber $tmp/manifest.txt
-exit $status
+exit $rc

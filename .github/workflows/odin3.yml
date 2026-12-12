@@ -121,8 +121,9 @@ jobs:
           CCACHE_MAXSIZE: 3G
         run: |
           cd src/android
-          ./gradlew assembleGenshinSpoofRelWithDebInfo --console=plain \
-            -PYUZU_ANDROID_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          args=-PYUZU_ANDROID_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          ./gradlew externalNativeBuildGenshinSpoofRelWithDebInfo --console=plain "$args"
+          ./gradlew assembleGenshinSpoofRelWithDebInfo --console=plain "$args"
           ccache -s | tail -n 5
 
       - name: Odin 3 tests

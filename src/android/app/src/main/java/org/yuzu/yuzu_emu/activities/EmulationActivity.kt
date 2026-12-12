@@ -120,6 +120,8 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     private var romSwapThreadStopped = false
     private var romSwapGeneration = 0
     private var hasEmulationSession = processHasEmulationSession
+    private val exitComboHeld = mutableMapOf<Int, Int>()
+    private var exitingToFrontend = false
     private val romSwapStopTimeoutRunnable = Runnable { onRomSwapStopTimeout() }
 
     private fun onRomSwapStopTimeout() {
@@ -477,6 +479,10 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             return super.dispatchKeyEvent(event)
         }
 
+        if (isControllerInput && handleExitCombo(event)) {
+            return true
+        }
+
         // Docked, the controller is all there is to leave the game: as on a Switch, its Home
         // button suspends the game for the game list, and its Back button opens the menu
         if (isControllerInput && InputHandler.isMenuButton(event.keyCode)) {
@@ -543,6 +549,36 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
     private fun notifyControllerInput() {
         currentEmulationFragment()?.onControllerInputDetected()
+    }
+
+    // Select+Start held together on one pad closes the game and goes back to the frontend that
+    // launched it (ES-DE), the same exit in every emulator of the console
+    private fun handleExitCombo(event: KeyEvent): Boolean {
+        val bit = when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_SELECT -> 1
+            KeyEvent.KEYCODE_BUTTON_START -> 2
+            else -> return false
+        }
+        val held = exitComboHeld[event.deviceId] ?: 0
+        if (event.action == KeyEvent.ACTION_UP) {
+            exitComboHeld[event.deviceId] = held and bit.inv()
+            return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
+            return false
+        }
+        exitComboHeld[event.deviceId] = held or bit
+        if ((held or bit) != 3 || exitingToFrontend || isWaitingForRomSwapStop) {
+            return false
+        }
+        Log.info("[EmulationActivity] Select+Start: leaving the game")
+        exitingToFrontend = true
+        if (currentEmulationFragment()?.exitGame() != true &&
+            !NativeLibrary.isRunning() && !NativeLibrary.isPaused()
+        ) {
+            finishAffinity()
+        }
+        return true
     }
 
     private fun isGameController(deviceId: Int): Boolean {
@@ -886,6 +922,10 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             romSwapNativeStopped = true
             Log.info("[EmulationActivity] ROM swap native stop acknowledged")
             launchPendingRomSwap(force = false)
+        } else if (exitingToFrontend) {
+            // Eden's own game list may sit under the game in this task: close it too
+            processSessionGame = null
+            finishAffinity()
         } else if (status == 0 && emulationViewModel.programChanged.value == -1) {
             processSessionGame = null
             finish()

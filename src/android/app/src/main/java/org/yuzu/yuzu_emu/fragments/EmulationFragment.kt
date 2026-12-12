@@ -972,11 +972,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 }
 
                 R.id.menu_exit -> {
-                    clearPausedFrame()
-                    emulationState.stop()
-                    NativeConfig.reloadGlobalConfig()
-                    emulationViewModel.setIsEmulationStopping(true)
-                    binding.drawerLayout.close()
+                    exitGame()
                     binding.inGameMenu.requestFocus()
                     true
                 }
@@ -2341,6 +2337,21 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         } catch (_: Exception) {
             false
         }
+    }
+
+    // Same as the menu's Exit: the activity finishes once the game has stopped
+    fun exitGame(): Boolean {
+        if (!this::emulationState.isInitialized ||
+            emulationViewModel.isEmulationStopping.value
+        ) {
+            return false
+        }
+        clearPausedFrame()
+        emulationState.stop()
+        NativeConfig.reloadGlobalConfig()
+        emulationViewModel.setIsEmulationStopping(true)
+        _binding?.drawerLayout?.close()
+        return true
     }
 
     // xbzk: called from EmulationActivity when a new game is loaded while this fragment is still active,

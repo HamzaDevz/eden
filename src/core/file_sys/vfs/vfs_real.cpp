@@ -14,6 +14,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "core/file_sys/vfs/vfs.h"
+#include "core/file_sys/vfs/vfs_read_cache.h"
 #include "core/file_sys/vfs/vfs_real.h"
 
 // For FileTimeStampRaw
@@ -333,7 +334,25 @@ bool RealVfsFile::IsReadable() const {
 
 std::size_t RealVfsFile::Read(u8* data, std::size_t length, std::size_t offset) const {
     auto lk = base.RefreshReference(path, perms, *reference);
-    if (!reference->file || !reference->file->Seek(static_cast<s64>(offset))) {
+    if (!reference->file) {
+        return 0;
+    }
+    if (!read_cache_checked) {
+        read_cache_checked = true;
+        if (!IsWritable()) {
+            read_cache = RomReadCache::Get(path, size ? *size : reference->file->GetSize());
+        }
+    }
+    if (read_cache) {
+        return read_cache->Read(data, length, offset,
+                                [this](u8* dest, std::size_t count, std::size_t position) {
+                                    if (!reference->file->Seek(static_cast<s64>(position))) {
+                                        return std::size_t{0};
+                                    }
+                                    return reference->file->ReadSpan(std::span{dest, count});
+                                });
+    }
+    if (!reference->file->Seek(static_cast<s64>(offset))) {
         return 0;
     }
     return reference->file->ReadSpan(std::span{data, length});

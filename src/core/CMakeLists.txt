@@ -175,6 +175,8 @@ add_library(core STATIC
     file_sys/vfs/vfs_layered.h
     file_sys/vfs/vfs_offset.cpp
     file_sys/vfs/vfs_offset.h
+    file_sys/vfs/vfs_read_cache.cpp
+    file_sys/vfs/vfs_read_cache.h
     file_sys/vfs/vfs_real.cpp
     file_sys/vfs/vfs_real.h
     file_sys/vfs/vfs_static.h

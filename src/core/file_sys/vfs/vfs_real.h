@@ -26,6 +26,7 @@ struct FileReference : public Common::IntrusiveListBaseNode<FileReference> {
 
 class RealVfsFile;
 class RealVfsDirectory;
+class RomReadCache;
 
 class RealVfsFilesystem : public VfsFilesystem {
 public:
@@ -106,6 +107,8 @@ private:
     std::vector<std::string> path_components;
     std::optional<u64> size;
     OpenMode perms;
+    mutable std::shared_ptr<RomReadCache> read_cache;
+    mutable bool read_cache_checked{};
 };
 
 // An implementation of VfsDirectory that represents a directory on the user's computer.

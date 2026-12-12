@@ -1,7 +1,10 @@
-# Our Odin 3 branch must never break, above all when upstream is merged into it.
-# Push or PR on odin3: every merge of the range keeps our changes (keep_ours.py), the APK builds, the
-# odin3 tool tests pass against it. Every night: upstream master is merged on its own into the
-# upstream-merge branch, and that merge goes through the same checks before anyone takes it into odin3.
+# The Odin 3 build of eden stays up to date with nobody touching it.
+# Every night: upstream master is merged into odin3; the merge must keep every change of ours
+# (keep_ours.py), the APK must build and the odin3 tests must pass against it. All green: master is
+# set to upstream, odin3 takes the merge, and the APK goes to the console's manifest (publish.sh), which
+# installs it by itself at its next boot (update.sh) and goes back if it does not stay up.
+# A push on odin3 goes through the same checks and is published the same way. Anything red stops
+# there: odin3, master and the console stay as they were, and GitHub mails the failure.
 name: odin3
 
 on:
@@ -14,8 +17,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: odin3-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: odin3-${{ github.event_name == 'pull_request' && github.ref || 'odin3' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
@@ -23,6 +26,7 @@ permissions:
 env:
   UPSTREAM: https://git.eden-emu.dev/eden-emu/eden.git
   NIGHTLY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+  APK: src/android/app/build/outputs/apk/genshinSpoof/relWithDebInfo/app-genshinSpoof-relWithDebInfo.apk
 
 jobs:
   odin3:
@@ -49,7 +53,6 @@ jobs:
             echo "merge=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git checkout -q -B upstream-merge
           if ! git merge -q --no-edit -m "Merge upstream/master into odin3 (${up:0:10})" "$up"; then
             {
               echo "### Upstream ${up:0:10}: conflicts to resolve by hand"
@@ -101,35 +104,57 @@ jobs:
             odin3-${{ hashFiles('**/cpmfile.json') }}-
             odin3-
 
+      - name: Android SDK packages
+        if: steps.up.outputs.merge != 'none'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache zsh > /dev/null
+          (yes 2> /dev/null || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;30.0.16248370" "build-tools;36.1.0" > /dev/null || true
+          test -f "$ANDROID_HOME/ndk/30.0.16248370/source.properties"
+          test -x "$ANDROID_HOME/build-tools/36.1.0/aapt2"
+
       - name: Build the Odin 3 APK
         if: steps.up.outputs.merge != 'none'
         env:
           CCACHE_DIR: /home/runner/.ccache
           CCACHE_MAXSIZE: 3G
         run: |
-          set -euo pipefail
-          sudo apt-get install -y -qq ccache > /dev/null
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" > /dev/null
           cd src/android
           ./gradlew assembleGenshinSpoofRelWithDebInfo --console=plain \
             -PYUZU_ANDROID_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
           ccache -s | tail -n 5
 
-      - name: Odin 3 tool tests
+      - name: Odin 3 tests
         if: steps.up.outputs.merge != 'none'
         run: |
           python3 -m pip install -q pytest
           python3 -m pytest -q tools/odin3/tests
 
-      - name: Publish the checked upstream merge
-        if: steps.up.outputs.merge != 'none' && env.NIGHTLY == 'true'
-        run: |
-          git push -f origin upstream-merge
-          echo "upstream-merge is ready to take into odin3: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/odin3...upstream-merge" >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/upload-artifact@v4
         if: steps.up.outputs.merge != 'none'
         with:
           name: eden-odin3-apk
-          path: src/android/app/build/outputs/apk/genshinSpoof/relWithDebInfo/*.apk
+          path: ${{ env.APK }}
           retention-days: 7
+
+      - name: Take upstream into master and odin3
+        if: steps.up.outputs.merge != 'none' && env.NIGHTLY == 'true'
+        run: |
+          set -euo pipefail
+          git push origin HEAD:refs/heads/odin3
+          git push -f origin upstream/master:refs/heads/master
+          echo "odin3 and master now carry upstream ${{ steps.up.outputs.merge }}." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand the APK to the console
+        if: steps.up.outputs.merge != 'none' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shims=$RUNNER_TEMP/shims
+          mkdir -p "$shims"
+          printf '#!/bin/sh\n[ "$1" = -k ] && shift\nshift\nexec "$@"\n' > "$shims/lockf"
+          printf '#!/bin/sh\nif [ "$1" = -f ]; then\n  case "$2" in %%m) f=%%Y ;; %%z) f=%%s ;; *) f=$2 ;; esac\n  shift 2\n  exec /usr/bin/stat -c "$f" "$@"\nfi\nexec /usr/bin/stat "$@"\n' > "$shims/stat"
+          chmod +x "$shims/lockf" "$shims/stat"
+          PATH="$shims:$PATH" zsh tools/odin3/updates/publish.sh "$GITHUB_WORKSPACE/$APK" "$GITHUB_WORKSPACE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

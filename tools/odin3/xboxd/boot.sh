@@ -46,6 +46,22 @@ log "Started"
 # reinstalling boot.sh does not cut an install halfway
 [ -f $D/update.sh ] && sh $D/update.sh
 
+# MUGEN through Winlator: "<game>.odin3.exe" leaves .odin3-exit when the game quits, where Winlator
+# would reopen its own menu: Winlator is stopped instead and ES-DE comes back. Watched below FUSE,
+# removed through it: a removal behind FUSE's back leaves it unable to create the file again
+M=/mnt/media_rw/FBDD-1F17/Emulations/ROMs/mugen
+X=/storage/FBDD-1F17/Emulations/ROMs/mugen/.odin3-exit
+while :; do
+    rm -f $X
+    [ -d $M ] && inotifyd - $M:n | while read -r event dir name; do
+        [ "$name" = .odin3-exit ] || continue
+        rm -f $X
+        am force-stop com.ludashi.benchmark
+        log "MUGEN quit, Winlator stopped"
+    done
+    sleep 30
+done &
+
 while :; do
     [ "$(stat -c %s $L/xboxd.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv $L/xboxd.log $L/xboxd.log.1
     echo "$(date '+%m-%d %H:%M:%S') I Launching xboxd" >> $L/xboxd.log

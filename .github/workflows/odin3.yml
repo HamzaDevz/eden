@@ -10,6 +10,7 @@ name: odin3
 on:
   push:
     branches: [odin3]
+    paths-ignore: ["**.md"]
   pull_request:
     branches: [odin3]
   schedule:
@@ -32,6 +33,9 @@ jobs:
   odin3:
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    outputs:
+      merge: ${{ steps.up.outputs.merge }}
+      sha: ${{ steps.checked.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,7 +98,7 @@ jobs:
 
       - name: Restore dependency and compiler caches
         if: steps.up.outputs.merge != 'none'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             .cache/cpm
@@ -115,6 +119,7 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/36.1.0/aapt2"
 
       - name: Build the Odin 3 APK
+        id: build
         if: steps.up.outputs.merge != 'none'
         env:
           CCACHE_DIR: /home/runner/.ccache
@@ -125,6 +130,15 @@ jobs:
           ./gradlew externalNativeBuildGenshinSpoofRelWithDebInfo --console=plain "$args"
           ./gradlew assembleGenshinSpoofRelWithDebInfo --console=plain "$args"
           ccache -s | tail -n 5
+
+      - name: Keep the caches, even from a failed build
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/cpm
+            ~/.ccache
+          key: odin3-${{ hashFiles('**/cpmfile.json') }}-${{ github.sha }}-${{ github.run_attempt }}
 
       - name: Odin 3 tests
         if: steps.up.outputs.merge != 'none'
@@ -147,16 +161,40 @@ jobs:
           git push -f origin upstream/master:refs/heads/master
           echo "odin3 and master now carry upstream ${{ steps.up.outputs.merge }}." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Name the checked commit
+        id: checked
+        if: steps.up.outputs.merge != 'none'
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: odin3
+    if: needs.odin3.outputs.sha != '' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.odin3.outputs.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: eden-odin3-apk
+          path: ${{ runner.temp }}/apk
+
       - name: Hand the APK to the console
-        if: steps.up.outputs.merge != 'none' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          ODIN3_PUBLISH: "1"
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsh > /dev/null
+          (yes 2> /dev/null || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" > /dev/null || true
+          printf '#!/bin/sh\necho "$JAVA_HOME"\n' | sudo tee /usr/libexec/java_home > /dev/null
           shims=$RUNNER_TEMP/shims
           mkdir -p "$shims"
-          printf '#!/bin/sh\n[ "$1" = -k ] && shift\nshift\nexec "$@"\n' > "$shims/lockf"
           printf '#!/bin/sh\nif [ "$1" = -f ]; then\n  case "$2" in %%m) f=%%Y ;; %%z) f=%%s ;; *) f=$2 ;; esac\n  shift 2\n  exec /usr/bin/stat -c "$f" "$@"\nfi\nexec /usr/bin/stat "$@"\n' > "$shims/stat"
-          chmod +x "$shims/lockf" "$shims/stat"
-          PATH="$shims:$PATH" zsh tools/odin3/updates/publish.sh "$GITHUB_WORKSPACE/$APK" "$GITHUB_WORKSPACE" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo chmod +x /usr/libexec/java_home "$shims/stat"
+          apk=$(ls "$RUNNER_TEMP"/apk/*.apk)
+          touch "$apk"
+          PATH="$shims:$PATH" zsh tools/odin3/updates/publish.sh "$apk" "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY"

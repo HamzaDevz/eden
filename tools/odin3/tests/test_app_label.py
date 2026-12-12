@@ -13,7 +13,8 @@ APK = os.path.join(ROOT, "src/android/app/build/outputs/apk/genshinSpoof/relWith
 
 
 def badging():
-    aapt2 = sorted(glob.glob(os.path.expanduser("~/Library/Android/sdk/build-tools/*/aapt2")))[-1]
+    sdk = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Library/Android/sdk")
+    aapt2 = sorted(glob.glob(os.path.join(sdk, "build-tools/*/aapt2")))[-1]
     return subprocess.run([aapt2, "dump", "badging", APK], capture_output=True, text=True,
                           check=True).stdout
 

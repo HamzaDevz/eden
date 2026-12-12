@@ -1,0 +1,135 @@
+# Our Odin 3 branch must never break, above all when upstream is merged into it.
+# Push or PR on odin3: every merge of the range keeps our changes (keep_ours.py), the APK builds, the
+# odin3 tool tests pass against it. Every night: upstream master is merged on its own into the
+# upstream-merge branch, and that merge goes through the same checks before anyone takes it into odin3.
+name: odin3
+
+on:
+  push:
+    branches: [odin3]
+  pull_request:
+    branches: [odin3]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: odin3-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM: https://git.eden-emu.dev/eden-emu/eden.git
+  NIGHTLY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  odin3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Merge upstream master
+        id: up
+        if: env.NIGHTLY == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "odin3-ci"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM"
+          git fetch -q upstream master
+          up=$(git rev-parse upstream/master)
+          if git merge-base --is-ancestor "$up" HEAD; then
+            echo "Upstream ${up:0:10} is already in odin3." >> "$GITHUB_STEP_SUMMARY"
+            echo "merge=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git checkout -q -B upstream-merge
+          if ! git merge -q --no-edit -m "Merge upstream/master into odin3 (${up:0:10})" "$up"; then
+            {
+              echo "### Upstream ${up:0:10}: conflicts to resolve by hand"
+              git diff --name-only --diff-filter=U | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "merge=$up" >> "$GITHUB_OUTPUT"
+
+      - name: Our changes survive every merge
+        if: steps.up.outputs.merge != 'none'
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          from=$FROM
+          [ "$NIGHTLY" = true ] && from=$(git rev-parse origin/odin3)
+          git cat-file -e "$from^{commit}" 2>/dev/null || from=$(git rev-parse HEAD~1)
+          status=0
+          for m in $(git rev-list --merges --first-parent "$from..HEAD"); do
+            base=$(git merge-base "$m^1" "$m^2")
+            echo "::group::$(git log -1 --format='%h %s' "$m")"
+            python3 tools/odin3/keep_ours.py "$base" "$m^1" "$m^2" "$m" | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Free disk space
+        if: steps.up.outputs.merge != 'none'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
+          df -h / | tail -n 1
+
+      - uses: actions/setup-java@v4
+        if: steps.up.outputs.merge != 'none'
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Restore dependency and compiler caches
+        if: steps.up.outputs.merge != 'none'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/cpm
+            ~/.ccache
+          key: odin3-${{ hashFiles('**/cpmfile.json') }}-${{ github.sha }}
+          restore-keys: |
+            odin3-${{ hashFiles('**/cpmfile.json') }}-
+            odin3-
+
+      - name: Build the Odin 3 APK
+        if: steps.up.outputs.merge != 'none'
+        env:
+          CCACHE_DIR: /home/runner/.ccache
+          CCACHE_MAXSIZE: 3G
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq ccache > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" > /dev/null
+          cd src/android
+          ./gradlew assembleGenshinSpoofRelWithDebInfo --console=plain \
+            -PYUZU_ANDROID_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          ccache -s | tail -n 5
+
+      - name: Odin 3 tool tests
+        if: steps.up.outputs.merge != 'none'
+        run: |
+          python3 -m pip install -q pytest
+          python3 -m pytest -q tools/odin3/tests
+
+      - name: Publish the checked upstream merge
+        if: steps.up.outputs.merge != 'none' && env.NIGHTLY == 'true'
+        run: |
+          git push -f origin upstream-merge
+          echo "upstream-merge is ready to take into odin3: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/odin3...upstream-merge" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.up.outputs.merge != 'none'
+        with:
+          name: eden-odin3-apk
+          path: src/android/app/build/outputs/apk/genshinSpoof/relWithDebInfo/*.apk
+          retention-days: 7

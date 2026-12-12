@@ -37,6 +37,7 @@ vcode=$(sed -n "s/^package: .* versionCode='\([0-9]*\)'.*/\1/p" <<<$b)
 vname=$(sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p" <<<$b)
 minsdk=$(sed -n "s/^minSdkVersion:'\([0-9]*\)'.*/\1/p" <<<$b)
 native=$(sed -n "s/^native-code: //p" <<<$b)
+label=$(sed -n "s/^application-label:'\([^']*\)'.*/\1/p" <<<$b)
 app=$(grep "^$pkg " $D/apps.txt) || fail "$pkg is not in apps.txt"
 read -r _ fork activity cert <<<$app
 
@@ -78,7 +79,7 @@ gh release view $MTAG -R $OWNER/$MREPO > /dev/null 2>&1 ||
   gh release create $MTAG -R $OWNER/$MREPO --target odin3 --latest=false --title "Odin 3 : builds validées" \
     --notes "manifest.txt : les builds que l'Odin 3 installe seule à son démarrage (tools/odin3/updates)."
 gh release download $MTAG -R $OWNER/$MREPO -p manifest.txt -D $tmp 2> /dev/null ||
-  print '# package mode versionCode build-time sha256 size url commit label' > $tmp/manifest.txt
+  print '# package mode versionCode build-time sha256 size url commit label name' > $tmp/manifest.txt
 prev=$(grep "^$pkg " $tmp/manifest.txt || true)
 if [[ -n $prev && $mode != force ]]; then
   read -r _ _ pvcode _ psha _ _ pcommit _ <<<$prev
@@ -94,7 +95,7 @@ gh release create $tag -R $OWNER/$repo --target $target --latest=false --title "
   --notes "Build validée pour l'Odin 3, installée seule à son démarrage. versionCode $vcode, sha256 $sha." $tmp/$name
 url=https://github.com/$OWNER/$repo/releases/download/$tag/$name
 [[ $(curl -fsIL -o /dev/null -w '%{http_code}' $url) = 200 ]] || fail "$url does not answer"
-entry="$pkg $mode $vcode $btime $sha $(stat -f %z $apk) $url $commit ${vname// /_}@${commit[1,10]}"
+entry="$pkg $mode $vcode $btime $sha $(stat -f %z $apk) $url $commit ${vname// /_}@${commit[1,10]} ${label:-$pkg}"
 { grep -v "^$pkg " $tmp/manifest.txt; print -r -- $entry } > $tmp/m
 mv $tmp/m $tmp/manifest.txt
 gh release upload $MTAG -R $OWNER/$MREPO --clobber $tmp/manifest.txt

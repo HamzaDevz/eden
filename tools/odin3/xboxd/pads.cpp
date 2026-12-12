@@ -30,7 +30,7 @@
 
 namespace {
 constexpr const char* INPUT_NODES = "/sys/class/input/event*";
-constexpr const char* PAD_OFF_DEX = "/data/local/tmp/odin3-xbox/padoff.dex";
+constexpr const char* PAD_OFF_DEX = "/data/local/tmp/odin3/padoff.dex";
 constexpr unsigned long BLUETOOTH_BUS = 0x0005;
 constexpr uid_t SHELL_ID = 2000;
 

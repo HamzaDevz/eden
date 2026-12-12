@@ -18,7 +18,7 @@
 #include "log.h"
 
 namespace {
-constexpr const char* CLASS_PATH = "-Djava.class.path=/data/local/tmp/odin3-xbox/padoff.dex";
+constexpr const char* CLASS_PATH = "-Djava.class.path=/data/local/tmp/odin3/padoff.dex";
 constexpr uid_t SHELL_ID = 2000;
 
 struct Entry {

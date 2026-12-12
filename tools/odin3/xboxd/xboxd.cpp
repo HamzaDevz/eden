@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Standalone driver for the Odin 3, run as root from AYN's "Run script as Root". Each controller
+// Standalone driver for the Odin 3, run as root at boot by boot.sh. Each controller
 // becomes a uinput gamepad that every app sees, like xow on Linux. It also brings back the dock's
 // USB host, which the firmware drops as soon as a dock's DisplayPort starts, and turns off the
 // Bluetooth controllers left untouched.
@@ -54,8 +54,13 @@ constexpr uint16_t FALLBACK_PRODUCT_ID = 0x02ea;
 constexpr int MAX_FEEDBACK_EFFECTS = 16;
 constexpr int MAX_RUMBLE = 100;
 
-// Polls the firmware takes to settle DisplayPort, it drops the USB host right after
-constexpr int DISPLAY_PORT_SETTLE_POLLS = 2;
+// Seconds of picture before the dock's USB comes back, then again after each time the dock dropped
+// its whole link right after: on 11/11 the JSAUX did so 35 times in a row, 1 s after the dongle
+// started, and the TV only got 3 s of picture every 7 s. Past the last step the USB stays off,
+// keeping the picture without the dongle, until the dock has been fine for DOCK_FORGIVE.
+constexpr std::array<int, 3> DOCK_SETTLE_POLLS = {8, 30, 120};
+constexpr std::chrono::seconds DOCK_DROP_WINDOW{20};
+constexpr std::chrono::minutes DOCK_FORGIVE{30};
 
 // Hamza's pick for turning off a Bluetooth controller nobody touches
 constexpr std::chrono::minutes PAD_IDLE_LIMIT{30};
@@ -339,21 +344,47 @@ bool DisplayPortConnected() {
     return connected;
 }
 
-/// Puts the USB host back once a dock's DisplayPort is up, the firmware leaves it with no role
+/// Puts the USB host back once a dock's DisplayPort is steady, the firmware leaves it with no role
 void KeepDockUsb() {
+    using Clock = std::chrono::steady_clock;
     static int connected_polls = 0;
     static bool reported = false;
+    static size_t quick_drops = 0;
+    static Clock::time_point restored_at;
+    static Clock::time_point dropped_at;
+    const Clock::time_point now = Clock::now();
     if (!DisplayPortConnected()) {
+        if (reported && now - restored_at < DOCK_DROP_WINDOW) {
+            ++quick_drops;
+            dropped_at = now;
+            Log::info("The dock dropped its link %llds after its USB came back (%zu in a row)",
+                      static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(
+                                                 now - restored_at)
+                                                 .count()),
+                      quick_drops);
+            if (quick_drops == DOCK_SETTLE_POLLS.size()) {
+                Log::info("Leaving the dock's USB off to keep the picture");
+            }
+        }
         connected_polls = 0;
         reported = false;
         return;
     }
-    if (++connected_polls < DISPLAY_PORT_SETTLE_POLLS || ReadLine(ROLE_PATH) != "none") {
+    // The USB held, or the dock is plugged again long after the last drop: start over. Never
+    // retried while the picture is on, that would black it out in the middle of a game.
+    ++connected_polls;
+    if ((reported && now - restored_at > DOCK_DROP_WINDOW) ||
+        (connected_polls == 1 && now - dropped_at > DOCK_FORGIVE)) {
+        quick_drops = 0;
+    }
+    if (quick_drops == DOCK_SETTLE_POLLS.size() || connected_polls < DOCK_SETTLE_POLLS[quick_drops] ||
+        ReadLine(ROLE_PATH) != "none") {
         return;
     }
     const bool restored = WriteLine(ROLE_PATH, "host");
     if (!reported) {
         reported = true;
+        restored_at = now;
         if (restored) {
             Log::info("Brought the dock's USB back");
         } else {
@@ -493,7 +524,7 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
-    const std::string firmware_dir = argc > 1 ? argv[1] : "/data/adb/odin3-xbox";
+    const std::string firmware_dir = argc > 1 ? argv[1] : "/data/adb/odin3";
     std::signal(SIGTERM, [](int) { quit = true; });
     std::signal(SIGINT, [](int) { quit = true; });
     std::signal(SIGHUP, SIG_IGN);

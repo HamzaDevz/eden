@@ -1,0 +1,78 @@
+#!/system/bin/sh
+# Run as root at every boot by AYN's pservice through /data/boot_start.sh: keeps xboxd running and
+# records the dock's link. "boot.sh install", run by build.sh through RootCmd, installs the files
+# build.sh pushed and restarts everything, so nothing has to be run by hand on the console.
+D=/data/adb/odin3
+L=/data/local/tmp/odin3
+FIRMWARE=/data/media/0/Android/data/com.miHoYo.Yuanshen.relWithDebInfo/files/xbox_dongle
+umask 022
+mkdir -p $L && chown shell:shell $L
+log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> $L/boot.log; }
+
+if [ "$1" = install ]; then
+    mkdir -p $D
+    for f in xboxd boot.sh; do
+        cp $L/$f $D/$f.new && mv -f $D/$f.new $D/$f && rm $L/$f
+    done
+    for f in $FIRMWARE/xone_dongle_*.bin; do
+        [ -f "$f" ] && [ ! -f "$D/${f##*/}" ] && cp "$f" $D/
+    done
+    chown -R root:root $D
+    chmod -R go-rwx $D
+    echo "sh $D/boot.sh" > /data/boot_start.sh
+    chmod 700 /data/boot_start.sh
+    log "Installed xboxd $(md5sum $D/xboxd | cut -c1-8)"
+    exec sh $D/boot.sh
+fi
+if [ "$1" != run ]; then
+    setsid sh "$0" run < /dev/null > /dev/null 2>&1 &
+    exit 0
+fi
+
+# Replace the copy started before, xboxd and the recorders with it
+old=$(cat $L/boot.pgid 2>/dev/null)
+[ -n "$old" ] && grep -q boot.sh /proc/$old/cmdline 2>/dev/null && kill -TERM -- -$old
+pkill -x xboxd
+echo $$ > $L/boot.pgid
+until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+log "Started"
+
+while :; do
+    [ "$(stat -c %s $L/xboxd.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv $L/xboxd.log $L/xboxd.log.1
+    echo "$(date '+%m-%d %H:%M:%S') I Launching xboxd" >> $L/xboxd.log
+    $D/xboxd $D >> $L/xboxd.log 2>&1 < /dev/null
+    echo "$(date '+%m-%d %H:%M:%S') E xboxd exited with $?" >> $L/xboxd.log
+    sleep 2
+done &
+
+# The dock's link, to understand each time the TV stays black: the kernel only keeps about an hour
+[ "$(stat -c %s $L/dock.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv $L/dock.log $L/dock.log.1
+dmesg -w | grep --line-buffered -v -e audit -e '(O)' | grep --line-buffered -iE 'dp_display|altmode|ucsi|typec|dwc3|xhci|hdcp|usb [0-9]' | while read -r line; do
+    echo "$(date '+%m-%d %H:%M:%S') k $line"
+done >> $L/dock.log &
+logcat -b system -T 1 -v time -s UsbPortManager:I DisplayDeviceRepository:I | awk '
+/USB port changed/ {
+    c = $0; sub(/.*connected=/, "", c); sub(/,.*/, "", c)
+    p = $0; sub(/.*currentPowerRole=/, "", p); sub(/,.*/, "", p)
+    d = $0; sub(/.*currentDataRole=/, "", d); sub(/,.*/, "", d)
+    print $1 " " $2 " port connected=" c " power=" p " data=" d; fflush(); next }
+/Display device added/ { print $1 " " $2 " hdmi added"; fflush(); next }
+/Display device removed/ { print $1 " " $2 " hdmi removed"; fflush() }' >> $L/dock.log &
+P=/sys/class/typec/port0
+S=/sys/class/power_supply
+last=
+while :; do
+    if [ -e $P-partner ]; then
+        partner="dock pd=$(cat $P-partner/supports_usb_power_delivery)"
+    else
+        partner=none
+    fi
+    state="dp=$(cat /sys/class/drm/card0-DP-1/status) partner=$partner data=$(cat $P/data_role)\
+ power=$(cat $P/power_role) usbrole=$(cat /sys/class/usb_role/a600000.ssusb-role-switch/role)\
+ usbdev=$(ls /sys/bus/usb/devices | wc -l)"
+    if [ "$state" != "$last" ]; then
+        echo "$(date '+%m-%d %H:%M:%S') $state bat=$(cat $S/battery/capacity)%" >> $L/dock.log
+        last=$state
+    fi
+    sleep 2
+done

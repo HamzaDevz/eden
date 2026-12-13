@@ -4,7 +4,7 @@
 # replaces the app's one in manifest.txt, an asset of HamzaDevz/eden's odin3-updates release.
 # Nothing goes out unless every check passes:
 #   - the app is in apps.txt and the APK is signed by the key recorded there (pm would refuse any other);
-#   - minSdk <= 35, arm64-v8a libraries when it has native code, the activity ES-DE starts present and exported;
+#   - not test-only (pm refuses it), minSdk <= 35, arm64-v8a libraries when it has native code, the activity ES-DE starts present and exported;
 #   - fork: checkout (odin3 or a worktree) with no tracked change, HEAD pushed to origin/odin3, APK built after HEAD's
 #     last code change, HEAD descending from the commit published before (none of ours lost), versionCode not lower.
 # An official app ("-" in apps.txt: PPSSPP, melonDS) is given without checkout and goes to a release of HamzaDevz/eden.
@@ -43,6 +43,7 @@ read -r _ fork activity cert <<<$app
 
 signer=$($BT/apksigner verify --print-certs $apk 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
 [[ $signer = $cert ]] || fail "signed by ${signer:-nothing valid}, the console's $pkg by $cert"
+[[ $b != *"testOnly='-1'"* ]] || fail "test-only build (android:testOnly, an Android Studio run APK): pm refuses it"
 (( ${minsdk:-1} <= 35 )) || fail "minSdk $minsdk, the console runs Android 15 (35)"
 [[ -z $native || $native = *arm64-v8a* ]] || fail "no arm64-v8a library ($native)"
 # The activity's own attributes come before its first child element

@@ -276,7 +276,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         notifyPhysicalControllerState()
         PadBatteryWatcher.start(this)
         if (hasEmulationSession) {
-            TermuxHook.start(this)
+            TermuxHook.start(this, processSessionGame?.programIdHex)
         }
 
         buildPictureInPictureParams()
@@ -906,7 +906,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         NativeLibrary.playTimeManagerStart()
         InputHandler.refreshPlayers(releaseGone = true)
         GameCubeAdapter.start(this)
-        TermuxHook.start(this)
+        TermuxHook.start(this, processSessionGame?.programIdHex)
 
     }
 
@@ -917,7 +917,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         }
         hasEmulationSession = false
         processHasEmulationSession = false
-        TermuxHook.stop()
+        TermuxHook.end()
         if (isWaitingForRomSwapStop) {
             romSwapNativeStopped = true
             Log.info("[EmulationActivity] ROM swap native stop acknowledged")

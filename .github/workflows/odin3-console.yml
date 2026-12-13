@@ -1,0 +1,39 @@
+# Every hour: the newest odin3-* release of each fork in tools/odin3/updates/apps.txt (built by the
+# fork's own odin3 workflow) is checked by publish.sh --check and put in the console's manifest, which
+# the console installs by itself at its next boot (collect.sh). A refused build turns the run red.
+name: odin3-console
+
+on:
+  schedule:
+    - cron: "45 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: odin3-console
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/odin3/updates
+
+      - name: Take the forks' new builds into the console's manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsh > /dev/null
+          (yes 2> /dev/null || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0" > /dev/null || true
+          printf '#!/bin/sh\necho "$JAVA_HOME"\n' | sudo tee /usr/libexec/java_home > /dev/null
+          shims=$RUNNER_TEMP/shims
+          mkdir -p "$shims"
+          printf '#!/bin/sh\nif [ "$1" = -f ]; then\n  case "$2" in %%m) f=%%Y ;; %%z) f=%%s ;; *) f=$2 ;; esac\n  shift 2\n  exec /usr/bin/stat -c "$f" "$@"\nfi\nexec /usr/bin/stat "$@"\n' > "$shims/stat"
+          sudo chmod +x /usr/libexec/java_home "$shims/stat"
+          PATH="$shims:$PATH" zsh tools/odin3/updates/collect.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

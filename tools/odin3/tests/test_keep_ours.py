@@ -149,3 +149,51 @@ def test_upstream_making_the_same_change_as_ours_is_allowed(tmp_path):
     upstream = commit(repo, {"turbo.cpp": "void Run() {\n" + OURS_LINE + "}\n"}, "upstream fix")
     result = keep_ours(repo, base, ours, upstream, candidate(repo, ours, None))
     assert result.returncode == 0, result.stdout
+
+
+def upstream_moves_turbo(repo):
+    git(repo, "checkout", "-q", "master")
+    os.makedirs(os.path.join(repo, "engine"), exist_ok=True)
+    git(repo, "mv", "turbo.cpp", "engine/turbo.cpp")
+    git(repo, "commit", "-qm", "upstream moves turbo")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_upstream_moving_a_file_we_changed_keeps_our_line_at_its_new_path(tmp_path):
+    repo, base, ours, _ = history(tmp_path)
+    upstream = upstream_moves_turbo(repo)
+    cand = candidate(repo, ours, None)
+    assert OURS_LINE in git(repo, "show", f"{cand}:engine/turbo.cpp") + "\n"
+    result = keep_ours(repo, base, ours, upstream, cand)
+    assert result.returncode == 0, result.stdout
+
+
+def test_resolution_dropping_our_line_from_a_moved_file_is_refused(tmp_path):
+    repo, base, ours, _ = history(tmp_path)
+    upstream = upstream_moves_turbo(repo)
+    cand = candidate(repo, ours, {"engine/turbo.cpp": "void Run() {\n" + SPIN + "}\n"})
+    result = keep_ours(repo, base, ours, upstream, cand)
+    assert result.returncode == 1
+    assert "SleepUntilVsync" in result.stdout and "Spin()" in result.stdout
+
+
+def test_line_adapted_to_an_upstream_api_change_passes_once_listed_in_the_allow_file(tmp_path):
+    repo, base, ours, upstream = history(tmp_path)
+    adapted = "void Run() {\n    if (IsOdin3()) { WaitVsync(); }\n}\n"
+    refused = keep_ours(repo, base, ours, upstream,
+                        candidate(repo, ours, {"turbo.cpp": adapted}))
+    assert refused.returncode == 1
+    allow = "".join(line + "\n" for line in refused.stdout.splitlines())
+    cand = candidate(repo, ours, {"turbo.cpp": adapted, "tools/odin3/keep_ours.allow": allow})
+    result = keep_ours(repo, base, ours, upstream, cand)
+    assert result.returncode == 0, result.stdout
+
+
+def test_allow_file_never_covers_another_lost_line(tmp_path):
+    repo, base, ours, upstream = history(tmp_path)
+    allow = "turbo.cpp: perdu   if (IsOdin3()) { SleepUntilVsync(); }\n"
+    cand = candidate(repo, ours, {"turbo.cpp": "void Run() {\n" + SPIN + "}\n",
+                                  "tools/odin3/keep_ours.allow": allow})
+    result = keep_ours(repo, base, ours, upstream, cand)
+    assert result.returncode == 1
+    assert "Spin()" in result.stdout

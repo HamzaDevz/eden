@@ -1,0 +1,2 @@
+src/audio_core/sink/sink_stream.cpp: perdu   last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
+src/core/tools/game_bridge.cpp: perdu   #include "core/frontend/framebuffer_layout.h"

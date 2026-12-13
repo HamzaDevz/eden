@@ -42,9 +42,9 @@ pkill -x xboxd
 echo $$ > $L/boot.pgid
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 log "Started"
-# The published emulator builds (tools/odin3/updates): update.sh detaches into its own session, so
-# reinstalling boot.sh does not cut an install halfway
-[ -f $D/update.sh ] && sh $D/update.sh
+# The published emulator builds (tools/odin3/updates), at boot only: a restart by "boot.sh install"
+# leaves the console alone. update.sh detaches into its own session, so a restart does not cut an install
+[ -f $D/update.sh ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 900 ] && sh $D/update.sh
 
 # MUGEN through Winlator: "<game>.odin3.exe" leaves .odin3-exit when the game quits, where Winlator
 # would reopen its own menu: Winlator is stopped instead and ES-DE comes back. Watched below FUSE,

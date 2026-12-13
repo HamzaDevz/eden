@@ -29,6 +29,7 @@ old=$(cat $U/pid 2>/dev/null)
 [ -n "$old" ] && grep -q update.sh /proc/$old/cmdline 2>/dev/null && { log "Already running ($old)"; exit 0; }
 echo $$ > $U/pid
 [ "$(stat -c %s $L/update.log 2>/dev/null || echo 0)" -gt 1048576 ] && mv $L/update.log $L/update.log.1
+touch $L/update.log && chmod 644 $L/update.log
 touch $U/refused
 
 installed_apk() { pm path "$1" 2>/dev/null | sed -n '1s/^package://p'; }

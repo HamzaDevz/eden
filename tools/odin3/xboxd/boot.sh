@@ -44,6 +44,23 @@ n=0; while pgrep -x xboxd > /dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1
 echo $$ > $L/boot.pgid
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 log "Started"
+# The DualShock 4s dropped in sniff mode once the console became central (Mario Party 4, 12/20): the
+# interop list keeps them out of it. The stack reads it only as it starts, and takes address
+# prefixes of 3 or 4 bytes only, so a list it lost restarts Bluetooth once, at boot
+SNIFF_OFF="1c:a0:b8:e9 70:20:84:77"
+I=/data/misc/bluedroid/interop_database_dynamic.conf
+missing=
+for a in $SNIFF_OFF; do grep -qi "^$a " $I 2>/dev/null || missing=1; done
+if [ -n "$missing" ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 900 ]; then
+    cmd bluetooth_manager disable > /dev/null
+    cmd bluetooth_manager wait-for-state:STATE_OFF > /dev/null
+    { echo "[INTEROP_DISABLE_SNIFF]"; for a in $SNIFF_OFF; do echo "$a = Address_Based"; done; } > $I
+    chown bluetooth:bluetooth $I
+    chmod 660 $I
+    chcon u:object_r:bluetooth_data_file:s0 $I
+    cmd bluetooth_manager enable > /dev/null
+    log "Sniff kept off for the DualShock 4s, Bluetooth restarted"
+fi
 # The published emulator builds (tools/odin3/updates), at boot only: a restart by "boot.sh install"
 # leaves the console alone. update.sh detaches into its own session, so a restart does not cut an install
 [ -f $D/update.sh ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 900 ] && sh $D/update.sh

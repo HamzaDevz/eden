@@ -9,7 +9,7 @@ L=/data/local/tmp/odin3
 OUT=$(mktemp -d)
 "$NDK/clang++" --target=aarch64-linux-android33 -std=c++20 -O2 -Wall -Wno-unused-result \
     -static-libstdc++ -pthread -s \
-    xboxd.cpp dongle.cpp mt76.cpp gip.cpp usb.cpp controller.cpp pads.cpp notify.cpp -o "$OUT/xboxd"
+    xboxd.cpp dongle.cpp mt76.cpp gip.cpp usb.cpp controller.cpp pads.cpp copies.cpp notify.cpp -o "$OUT/xboxd"
 # d8 runs on the java in PATH
 PATH=$(/usr/libexec/java_home -v 17+)/bin:$PATH
 for dex in padoff:"PadOff PadNotify" rootcmd:RootCmd; do

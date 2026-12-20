@@ -37,6 +37,7 @@
 #include "dongle.h"
 #include "log.h"
 #include "notify.h"
+#include "copies.h"
 #include "pads.h"
 
 namespace {
@@ -537,9 +538,11 @@ int main(int argc, char** argv) {
     {
         Session session(firmware_dir);
         BluetoothPads pads(PAD_IDLE_LIMIT);
+        AynCopies copies;
         while (!quit) {
             KeepDockUsb();
             session.Update();
+            copies.Update();
             pads.Update();
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }

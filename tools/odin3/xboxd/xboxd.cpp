@@ -286,8 +286,9 @@ private:
                 if (ioctl(fd, UI_BEGIN_FF_ERASE, &erase) < 0) {
                     continue;
                 }
-                if (erase.effect_id < MAX_FEEDBACK_EFFECTS) {
+                if (erase.effect_id < MAX_FEEDBACK_EFFECTS && effects[erase.effect_id] != 0) {
                     effects[erase.effect_id] = 0;
+                    RequestRumble(slot, 0);
                 }
                 erase.retval = 0;
                 ioctl(fd, UI_END_FF_ERASE, &erase);
@@ -483,12 +484,19 @@ public:
                 firmware_dir + firmware, MakeEvents());
         } catch (const std::exception& e) {
             Log::error("Could not start the adapter: %s", e.what());
-            failed_path = found.path;
+            // Left half set up, by a daemon stopped while loading it: a USB reset starts it afresh
+            if (reset_path != found.path && ioctl(fd, USBDEVFS_RESET) == 0) {
+                reset_path = found.path;
+                Log::info("Adapter reset, trying again");
+            } else {
+                failed_path = found.path;
+            }
             CloseDevice();
             return;
         }
         std::lock_guard lock(dongle_mutex);
         dongle = current.get();
+        reset_path.clear();
         Log::info("Adapter %04x opened", found.product_id);
     }
 
@@ -520,6 +528,7 @@ private:
     std::unique_ptr<Dongle> current;
     int fd = -1;
     std::string failed_path;
+    std::string reset_path;
     bool claim_reported = false;
 };
 } // namespace

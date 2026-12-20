@@ -139,8 +139,10 @@ void Controller::processRumble() {
         rumble.setLeft = true;
         rumble.left = sentPower;
         rumble.right = sentPower;
-        // Longest duration, the next update or a zero power stops it
+        // Longest duration, repeated as xpad does, until the next update or a zero power: the
+        // controller plays nothing with no repeat
         rumble.duration = sentPower ? 0xff : 0;
+        rumble.repeat = sentPower ? 0xff : 0;
 
         lock.unlock();
         performRumble(rumble);

@@ -39,6 +39,8 @@ fi
 old=$(cat $L/boot.pgid 2>/dev/null)
 [ -n "$old" ] && grep -q boot.sh /proc/$old/cmdline 2>/dev/null && kill -TERM -- -$old
 pkill -x xboxd
+# The old one lets go of the adapter first: started alongside, the new one failed to load its firmware
+n=0; while pgrep -x xboxd > /dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 echo $$ > $L/boot.pgid
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 log "Started"

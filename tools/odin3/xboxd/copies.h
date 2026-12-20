@@ -3,7 +3,7 @@
 
 // AYN's com.odin.mapping copies one external gamepad into a uinput device of its own (vendor 2020)
 // and deletes the real gamepad's node: Android then only sees the copy, which has no motor, so that
-// gamepad never rumbles. The real node is made again and the copy's taken away instead.
+// gamepad never rumbles. The real gamepad gets a node again, as padN, and the copy's is taken away.
 
 #pragma once
 
@@ -28,11 +28,27 @@ struct CopySwap {
     InputNode copy;
 };
 
+/// A node xboxd made in /dev/input for a gamepad AYN hid
+struct OwnNode {
+    std::string name; ///< "pad10"
+    std::string dev;  ///< "13:74"
+};
+
+/// The real gamepad comes back as padN, not eventN: AYN opens a new eventN node of the gamepad it
+/// copies again in that gamepad's slot, outside its epoll set, and once the gamepad leaves it removes
+/// that slot over and over, a toast each time, until system_server runs out of Binders and Android
+/// restarts. A padN node it takes as one more gamepad, which it lets go of cleanly.
+std::string OwnNodeName(const std::string& event);
+
+/// Own nodes to remove: their gamepad left, its numbers went to another device, or its eventN is back
+std::vector<std::string> StaleOwnNodes(const std::vector<InputNode>& nodes, const std::vector<OwnNode>& own);
+
 /// Pairs each gamepad whose node is gone with its copy: the first AYN device of the same name made
 /// after it. The console's own gamepad, made by AYN at boot, comes before any external gamepad.
 std::vector<CopySwap> FindCopies(const std::vector<InputNode>& nodes);
 
 std::vector<InputNode> ReadInputNodes();
+std::vector<OwnNode> ReadOwnNodes();
 
 class AynCopies {
 public:

@@ -66,6 +66,16 @@ int main(int argc, char** argv) {
     gone.has_node = false;
     Expect(FindCopies({odin, slot0, gone}).empty(), "copy without a node left alone");
 
+    // padN lives as long as its gamepad, hidden, with the same numbers
+    Expect(OwnNodeName("event10") == "pad10", "own node named after the event");
+    InputNode hidden = Node("event10", "Xbox Wireless Controller", 30, "045e", false);
+    InputNode shown = hidden;
+    shown.has_node = true;
+    Expect(StaleOwnNodes({hidden}, {{"pad10", "13:70"}}).empty(), "own node of a hidden gamepad kept");
+    Expect(StaleOwnNodes({}, {{"pad10", "13:70"}}).size() == 1, "own node of a gamepad gone removed");
+    Expect(StaleOwnNodes({hidden}, {{"pad10", "13:71"}}).size() == 1, "own node with other numbers removed");
+    Expect(StaleOwnNodes({shown}, {{"pad10", "13:70"}}).size() == 1, "own node removed once eventN is back");
+
     std::printf("%s\n", failures == 0 ? "ok" : "failed");
     return failures == 0 ? 0 : 1;
 }

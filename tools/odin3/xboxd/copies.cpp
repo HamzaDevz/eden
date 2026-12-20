@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 
+#include <dirent.h>
 #include <glob.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -23,6 +24,7 @@ constexpr gid_t INPUT_GROUP = 1004;
 constexpr const char* INPUT_LABEL = "u:object_r:input_device:s0";
 // A gamepad seen without its node this many scans in a row was hidden, not just being set up
 constexpr int HIDDEN_SCANS = 2;
+constexpr const char* OWN_PREFIX = "pad";
 
 std::string ReadLine(const std::string& path) {
     std::ifstream file(path);
@@ -76,16 +78,55 @@ std::vector<InputNode> ReadInputNodes() {
     return nodes;
 }
 
+std::vector<OwnNode> ReadOwnNodes() {
+    std::vector<OwnNode> own;
+    DIR* dir = opendir("/dev/input");
+    if (dir == nullptr) {
+        return own;
+    }
+    while (const dirent* entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        struct stat info{};
+        if (name.starts_with(OWN_PREFIX) && stat(("/dev/input/" + name).c_str(), &info) == 0 &&
+            S_ISCHR(info.st_mode)) {
+            own.push_back({name, std::to_string(major(info.st_rdev)) + ":" + std::to_string(minor(info.st_rdev))});
+        }
+    }
+    closedir(dir);
+    return own;
+}
+
+std::string OwnNodeName(const std::string& event) {
+    return OWN_PREFIX + event.substr(std::char_traits<char>::length("event"));
+}
+
+std::vector<std::string> StaleOwnNodes(const std::vector<InputNode>& nodes, const std::vector<OwnNode>& own) {
+    std::vector<std::string> stale;
+    for (const OwnNode& node : own) {
+        bool live = false;
+        for (const InputNode& input : nodes) {
+            if (OwnNodeName(input.event) == node.name) {
+                live = input.dev == node.dev && !input.has_node;
+                break;
+            }
+        }
+        if (!live) {
+            stale.push_back(node.name);
+        }
+    }
+    return stale;
+}
+
 namespace {
 
 /// Makes the node as ueventd does: everyone may read and write it, input group, input label
-bool MakeNode(const InputNode& node) {
+bool MakeNode(const InputNode& node, const std::string& name) {
     unsigned major_number = 0;
     unsigned minor_number = 0;
     if (std::sscanf(node.dev.c_str(), "%u:%u", &major_number, &minor_number) != 2) {
         return false;
     }
-    const std::string path = "/dev/input/" + node.event;
+    const std::string path = "/dev/input/" + name;
     const mode_t mask = umask(0);
     const int made = mknod(path.c_str(), S_IFCHR | 0666, makedev(major_number, minor_number));
     umask(mask);
@@ -141,6 +182,10 @@ void AynCopies::Update() {
     }
     hidden_scans = std::move(hidden);
     std::erase_if(given_up, [&](uint32_t input) { return Find(nodes, input) == nullptr; });
+    for (const std::string& name : StaleOwnNodes(nodes, ReadOwnNodes())) {
+        unlink(("/dev/input/" + name).c_str());
+        Log::info("Node %s taken away, its gamepad is gone", name.c_str());
+    }
 
     for (auto it = swapped.begin(); it != swapped.end();) {
         const InputNode* real = Find(nodes, it->first);
@@ -148,10 +193,10 @@ void AynCopies::Update() {
             it = swapped.erase(it);
             continue;
         }
-        if (!real->has_node) {
+        if (access(("/dev/input/" + OwnNodeName(real->event)).c_str(), F_OK) != 0) {
             // AYN hid it again: its copy comes back rather than leaving no gamepad at all
             const InputNode* copy = Find(nodes, it->second.input);
-            const bool restored = copy != nullptr && !copy->has_node && MakeNode(*copy);
+            const bool restored = copy != nullptr && !copy->has_node && MakeNode(*copy, copy->event);
             Log::error("Pad %s hidden again by AYN, copy %s %s", real->name.c_str(),
                        it->second.event.c_str(), restored ? "restored" : "gone");
             given_up.insert(it->first);
@@ -171,14 +216,15 @@ void AynCopies::Update() {
             Log::error("Could not take AYN's copy %s away", swap.copy.event.c_str());
             continue;
         }
-        if (!MakeNode(swap.real)) {
-            MakeNode(swap.copy);
-            Log::error("Could not make %s again, copy %s kept", swap.real.event.c_str(),
+        const std::string own = OwnNodeName(swap.real.event);
+        if (!MakeNode(swap.real, own)) {
+            MakeNode(swap.copy, swap.copy.event);
+            Log::error("Could not make %s for %s, copy %s kept", own.c_str(), swap.real.event.c_str(),
                        swap.copy.event.c_str());
             given_up.insert(swap.real.input);
             continue;
         }
-        Log::info("Pad %s back as %s in place of AYN's copy %s", swap.real.name.c_str(),
+        Log::info("Pad %s back as %s (%s) in place of AYN's copy %s", swap.real.name.c_str(), own.c_str(),
                   swap.real.event.c_str(), swap.copy.event.c_str());
         swapped[swap.real.input] = swap.copy;
     }

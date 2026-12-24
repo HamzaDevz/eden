@@ -3,6 +3,7 @@ module guest
 go 1.27.5
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtcp v1.2.21
 	github.com/pion/rtp v1.10.6

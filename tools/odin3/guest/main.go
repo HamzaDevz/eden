@@ -18,6 +18,7 @@ import (
 	"flag"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,8 +36,6 @@ import (
 )
 
 const (
-	address = "127.0.0.1:8090"
-
 	// Asks the browser to show each picture as it comes instead of smoothing them out
 	playoutDelay = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
 
@@ -50,7 +49,12 @@ const (
 //go:embed page.html
 var page []byte
 
-var tunnelLink = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
+var (
+	tunnelLink = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
+
+	// Browsers hide the address of the machine behind such a name, but not the port
+	hiddenAddress = regexp.MustCompile(`(?m)^(a=candidate:\S+ 1 udp \d+ )[0-9a-f-]+\.local( .*)$`)
+)
 
 type server struct {
 	api   *webrtc.API
@@ -65,7 +69,7 @@ type server struct {
 }
 
 type guest struct {
-	conn    *webrtc.PeerConnection
+	conn    io.Closer
 	mutex   sync.Mutex
 	capture *capture
 	closed  bool
@@ -82,6 +86,15 @@ func (g *guest) close() {
 		g.capture.stop()
 	}
 	go g.conn.Close()
+}
+
+// refresh asks for a whole picture, for a guest who missed part of one
+func (g *guest) refresh() {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	if g.capture != nil && !g.closed {
+		g.capture.refresh()
+	}
 }
 
 func newAPI() (*webrtc.API, error) {
@@ -107,7 +120,7 @@ func sendTo(track *webrtc.TrackLocalStaticRTP, payloader rtp.Payloader, rate uin
 	extension uint8, length int64) frameHandler {
 	packetizer := rtp.NewPacketizer(1200, 0, 0, payloader, rtp.NewRandomSequencer(), rate)
 	next := int64(-1)
-	return func(data []byte, pts time.Duration) {
+	return func(data []byte, pts time.Duration, _ bool) {
 		now := int64(pts/time.Microsecond) * int64(rate) / 1000000
 		if gap := now - next; length != 0 && next >= 0 && max(gap, -gap) < int64(rate)/10 {
 			now = next
@@ -124,9 +137,13 @@ func sendTo(track *webrtc.TrackLocalStaticRTP, payloader rtp.Payloader, rate uin
 	}
 }
 
+func (s *server) knows(token string) bool {
+	return subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) == 1
+}
+
 func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
+	if !s.knows(token) {
 		time.Sleep(time.Second)
 		http.Error(w, "unknown link", http.StatusForbidden)
 		return
@@ -135,6 +152,10 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "bad offer", http.StatusBadRequest)
 		return
+	}
+	// An IPv6 address is not translated on the way: the one asking is the one to connect to
+	if ip := net.ParseIP(r.Header.Get("Cf-Connecting-Ip")); ip != nil && ip.To4() == nil {
+		offer = hiddenAddress.ReplaceAll(offer, []byte("$0\n${1}"+ip.String()+"${2}"))
 	}
 	answer, err := s.welcome(string(offer))
 	if err != nil {
@@ -188,11 +209,7 @@ func (s *server) welcome(offer string) (string, error) {
 			for _, packet := range packets {
 				switch packet.(type) {
 				case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-					g.mutex.Lock()
-					if g.capture != nil && !g.closed {
-						g.capture.refresh()
-					}
-					g.mutex.Unlock()
+					g.refresh()
 				}
 			}
 		}
@@ -207,11 +224,7 @@ func (s *server) welcome(offer string) (string, error) {
 
 	conn.OnDataChannel(func(channel *webrtc.DataChannel) {
 		channel.OnMessage(func(message webrtc.DataChannelMessage) {
-			var state padState
-			if len(message.Data) == binary.Size(state) {
-				binary.Read(bytes.NewReader(message.Data), binary.LittleEndian, &state)
-				s.play(g, state)
-			}
+			s.input(g, message.Data)
 		})
 	})
 	conn.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
@@ -221,7 +234,15 @@ func (s *server) welcome(offer string) (string, error) {
 			if pair, err := videoSender.Transport().ICETransport().GetSelectedCandidatePair(); err == nil && pair != nil {
 				log.Printf("Through %s to %s %s", pair.Local.Typ, pair.Remote.Typ, pair.Remote.Protocol)
 			}
-			s.show(g, video, audio, videoSender)
+			var delay uint8
+			for _, extension := range videoSender.GetParameters().HeaderExtensions {
+				if extension.URI == playoutDelay {
+					delay = uint8(extension.ID)
+				}
+			}
+			s.show(g, 8000000, "opus",
+				sendTo(video, &codecs.H264Payloader{}, 90000, delay, 0),
+				sendTo(audio, &codecs.OpusPayloader{}, 48000, 0, 960))
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			s.leave(g)
 		}
@@ -244,6 +265,12 @@ func (s *server) welcome(offer string) (string, error) {
 	case <-time.After(3 * time.Second):
 	}
 
+	s.admit(g)
+	return conn.LocalDescription().SDP, nil
+}
+
+// admit gives the only place there is to the last guest who came
+func (s *server) admit(g *guest) {
 	s.mutex.Lock()
 	previous := s.guest
 	s.guest = g
@@ -255,24 +282,15 @@ func (s *server) welcome(offer string) (string, error) {
 	if previous != nil {
 		previous.close()
 	}
-	return conn.LocalDescription().SDP, nil
 }
 
-func (s *server) show(g *guest, video, audio *webrtc.TrackLocalStaticRTP, sender *webrtc.RTPSender) {
+func (s *server) show(g *guest, bitRate int, audioCodec string, video, audio frameHandler) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	if g.closed || g.capture != nil {
 		return
 	}
-	var delay uint8
-	for _, extension := range sender.GetParameters().HeaderExtensions {
-		if extension.URI == playoutDelay {
-			delay = uint8(extension.ID)
-		}
-	}
-	capture, err := startCapture(s.jar,
-		sendTo(video, &codecs.H264Payloader{}, 90000, delay, 0),
-		sendTo(audio, &codecs.OpusPayloader{}, 48000, 0, 960))
+	capture, err := startCapture(s.jar, bitRate, audioCodec, video, audio)
 	if err != nil {
 		log.Printf("Nothing to show: %v", err)
 		go g.close()
@@ -288,6 +306,14 @@ func (s *server) leave(g *guest) {
 	if s.guest == g {
 		s.guest = nil
 		s.padIdle = time.Now()
+	}
+}
+
+func (s *server) input(g *guest, data []byte) {
+	var state padState
+	if len(data) == binary.Size(state) {
+		binary.Read(bytes.NewReader(data), binary.LittleEndian, &state)
+		s.play(g, state)
 	}
 }
 
@@ -332,7 +358,7 @@ func (s *server) watchPad() {
 }
 
 // openTunnel keeps the page reachable from the Internet and writes the link to give to the guest
-func openTunnel(binary, linkFile, token string) {
+func openTunnel(binary, address, linkFile, token string) {
 	for {
 		// HTTP/2 gets through where UDP does not, and only the page and the handshake take it
 		command := exec.Command(binary, "tunnel", "--no-autoupdate", "--protocol", "http2",
@@ -373,7 +399,9 @@ func openTunnel(binary, linkFile, token string) {
 
 func main() {
 	directory := flag.String("dir", "/data/local/tmp/odin3/guest", "where the jar, cloudflared and the link are")
+	address := flag.String("address", "127.0.0.1:8090", "where to listen")
 	local := flag.Bool("local", false, "write a link for this machine only, without a tunnel")
+	keep := flag.Bool("keep", false, "answer the link already given, its tunnel still being open")
 	flag.Parse()
 
 	api, err := newAPI()
@@ -390,12 +418,23 @@ func main() {
 		w.Write(page)
 	})
 	http.HandleFunc("POST /join", s.join)
+	http.HandleFunc("GET /tunnel", s.tunnel)
 	go s.watchPad()
 	link := filepath.Join(*directory, "link")
-	if *local {
-		os.WriteFile(link, []byte("http://"+address+"/#"+s.token+"\n"), 0600)
+	if *keep {
+		given, err := os.ReadFile(link)
+		if err != nil {
+			log.Fatal(err)
+		}
+		_, token, _ := strings.Cut(strings.TrimSpace(string(given)), "#")
+		if token == "" {
+			log.Fatal("No link to keep")
+		}
+		s.token = token
+	} else if *local {
+		os.WriteFile(link, []byte("http://"+*address+"/#"+s.token+"\n"), 0600)
 	} else {
-		go openTunnel(filepath.Join(*directory, "cloudflared"), link, s.token)
+		go openTunnel(filepath.Join(*directory, "cloudflared"), *address, link, s.token)
 	}
-	log.Fatal(http.ListenAndServe(address, nil))
+	log.Fatal(http.ListenAndServe(*address, nil))
 }

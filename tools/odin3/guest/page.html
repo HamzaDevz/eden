@@ -6,7 +6,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #0b0d12; color: #f2f4f8;
     font: 18px/1.4 system-ui, sans-serif; overflow: hidden }
-  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain }
+  video, canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain }
   main { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 20px;
     align-items: center; justify-content: center; text-align: center; padding: 24px }
   main.playing { background: none; pointer-events: none; justify-content: flex-start }
@@ -21,6 +21,7 @@
   #keys { font-size: 15px; opacity: .7 }
 </style>
 <video id="video" autoplay playsinline></video>
+<canvas id="screen" hidden></canvas>
 <main id="panel">
   <h1>Rejoindre la partie</h1>
   <p id="pad">Branche ta manette, puis appuie sur un de ses boutons.</p>
@@ -34,7 +35,7 @@
 const $ = id => document.getElementById(id);
 const token = location.hash.slice(1);
 const video = $('video');
-let conn, channel, joined = false, lastPad, wakeLock;
+let conn, channel, socket, direct = true, joined = false, lastPad, wakeLock;
 
 // Standard gamepad button numbers. The console reads them by place, as on an Xbox controller:
 // right attacks, bottom is special, top jumps. These keys sit at the same place on AZERTY and QWERTY
@@ -79,7 +80,8 @@ function sendState() {
     $('pad').textContent = pad ? 'Manette prête ✓' : 'Branche ta manette, puis appuie sur un de ses boutons.';
     $('pad').className = pad ? 'ok' : '';
   }
-  if (channel?.readyState !== 'open') return;
+  const line = channel?.readyState === 'open' ? channel : socket?.readyState === 1 ? socket : null;
+  if (!line) return;
   const key = [buttons, ...triggers, ...sticks].join();
   if (key === sent && performance.now() - sentAt < 50) return;
   sent = key;
@@ -89,12 +91,16 @@ function sendState() {
   data.setUint32(4, buttons, true);
   triggers.forEach((v, i) => data.setInt16(8 + 2 * i, Math.round(v * 1023), true));
   sticks.forEach((v, i) => data.setInt16(12 + 2 * i, Math.round(Math.max(-1, Math.min(1, v)) * 32767), true));
-  channel.send(data.buffer);
+  line.send(data.buffer);
 }
 setInterval(sendState, 4);
 
 async function connect() {
   conn?.close();
+  socket?.close();
+  conn = channel = socket = undefined;
+  $('screen').hidden = direct;
+  if (!direct) return connectThroughTunnel();
   const pc = conn = new RTCPeerConnection({ iceServers: [
     { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] });
   const stream = new MediaStream();
@@ -107,7 +113,10 @@ async function connect() {
   };
   pc.onconnectionstatechange = () => {
     if (pc !== conn) return;
-    if (pc.connectionState === 'connected') $('status').textContent = '';
+    if (pc.connectionState === 'connected') {
+      tries = 0;
+      $('status').textContent = '';
+    }
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed') retry();
   };
   pc.addTransceiver('video', { direction: 'recvonly' });
@@ -128,12 +137,95 @@ async function connect() {
   }
   if (!answer.ok) throw new Error(answer.status);
   await pc.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
+  // A direct connection takes a second or two. Some networks, 5G above all, never let it through
+  setTimeout(() => {
+    if (pc !== conn || pc.connectionState === 'connected' || !('VideoDecoder' in window)) return;
+    direct = false;
+    connect().catch(retry);
+  }, 5000);
+}
+
+// The sound comes as plain 16-bit stereo samples: 40 ms ahead at first, 150 ms at most
+const SPEAKER = `registerProcessor('speaker', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.chunks = []; this.size = 0; this.at = 0; this.playing = false;
+    this.port.onmessage = ({ data }) => {
+      this.chunks.push(data); this.size += data.length;
+      while (this.size - this.at > 14400) this.drop();
+    };
+  }
+  drop() { this.size -= this.chunks.shift().length; this.at = 0; }
+  process(_, [[left, right]]) {
+    if (this.size - this.at > 3840) this.playing = true;
+    for (let i = 0; this.playing && i < left.length; i++) {
+      if (!this.chunks.length) { this.playing = false; break; }
+      left[i] = this.chunks[0][this.at] / 32768;
+      if (right) right[i] = this.chunks[0][this.at + 1] / 32768;
+      if ((this.at += 2) >= this.chunks[0].length) this.drop();
+    }
+    return true;
+  }
+});`;
+let sound, speaker;
+function openSpeaker() {
+  if (sound) return sound.resume();
+  // Browsers only allow it from the click
+  sound = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  const url = URL.createObjectURL(new Blob([SPEAKER], { type: 'text/javascript' }));
+  sound.audioWorklet.addModule(url).then(() => {
+    speaker = new AudioWorkletNode(sound, 'speaker', { outputChannelCount: [2] });
+    speaker.connect(sound.destination);
+  });
+}
+
+function connectThroughTunnel() {
+  const screen = $('screen'), context = screen.getContext('2d', { alpha: false, desynchronized: true });
+  const ws = socket = new WebSocket(location.origin.replace('http', 'ws') + '/tunnel');
+  ws.binaryType = 'arraybuffer';
+  sent = '';
+  const decoder = new VideoDecoder({
+    output: frame => {
+      if (screen.width !== frame.displayWidth) screen.width = frame.displayWidth;
+      if (screen.height !== frame.displayHeight) screen.height = frame.displayHeight;
+      context.drawImage(frame, 0, 0);
+      frame.close();
+      tries = 0;
+      $('status').textContent = '';
+    },
+    error: () => ws.close(),
+  });
+  ws.onopen = () => ws.send(token);
+  ws.onmessage = ({ data }) => {
+    const kind = new Uint8Array(data, 0, 1)[0];
+    if (kind === 2) {
+      const samples = new Int16Array(data.slice(1));
+      speaker?.port.postMessage(samples, [samples.buffer]);
+      return;
+    }
+    ws.send(data.slice(1, 5));
+    const picture = new Uint8Array(data, 5);
+    if (kind === 1 && decoder.state === 'unconfigured') {
+      // The first bytes are the start code and the sequence parameters, profile and level first
+      const profile = [...picture.subarray(5, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
+      decoder.configure({ codec: 'avc1.' + profile, optimizeForLatency: true });
+    }
+    if (decoder.state !== 'configured') return;
+    decoder.decode(new EncodedVideoChunk({ type: kind === 1 ? 'key' : 'delta', data: picture,
+      timestamp: new DataView(data).getUint32(1, true) * 16667 }));
+  };
+  ws.onclose = ({ code }) => {
+    if (decoder.state !== 'closed') decoder.close();
+    if (ws !== socket) return;
+    if (code === 4403) $('status').textContent = 'Ce lien n’est plus bon, demandes-en un nouveau.';
+    else retry();
+  };
 }
 
 let tries = 0;
 function retry() {
   $('status').textContent = ++tries > 3
-    ? 'Toujours pas de connexion : essaie un autre réseau (box plutôt que 4G).'
+    ? 'Toujours pas de connexion : essaie un autre réseau, ou un navigateur à jour.'
     : 'Connexion perdue, nouvel essai…';
   setTimeout(() => connect().catch(retry), 2000);
 }
@@ -152,9 +244,10 @@ $('join').onclick = () => {
   $('status').textContent = 'Connexion…';
   document.documentElement.requestFullscreen?.().catch(() => {});
   lockScreen();
+  openSpeaker();
   connect().catch(retry);
 };
 addEventListener('beforeunload', e => { if (joined) e.preventDefault(); });
-addEventListener('pagehide', () => conn?.close());
+addEventListener('pagehide', () => { conn?.close(); socket?.close(); });
 </script>
 </html>

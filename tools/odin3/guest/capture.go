@@ -36,9 +36,9 @@ type capture struct {
 	lastReset time.Time
 }
 
-type frameHandler func(data []byte, pts time.Duration)
+type frameHandler func(data []byte, pts time.Duration, key bool)
 
-func startCapture(jar string, video, audio frameHandler) (*capture, error) {
+func startCapture(jar string, bitRate int, audioCodec string, video, audio frameHandler) (*capture, error) {
 	var id [4]byte
 	rand.Read(id[:])
 	name := fmt.Sprintf("%08x", binary.BigEndian.Uint32(id[:])&0x7fffffff)
@@ -51,11 +51,12 @@ func startCapture(jar string, video, audio frameHandler) (*capture, error) {
 	c := &capture{}
 	c.command = exec.Command("/system/bin/app_process", "/", "com.genymobile.scrcpy.Server",
 		scrcpyVersion, "scid="+name, "log_level=info", "send_device_meta=false",
-		"video_codec=h264", "max_size=1280", "max_fps=60", "video_bit_rate=8000000",
+		"video_codec=h264", "max_size=1280", "max_fps=60",
+		fmt.Sprintf("video_bit_rate=%d", bitRate),
 		// Constrained baseline 3.2 at a constant bitrate: every browser decodes it without delay
 		"video_codec_options=profile=65536,level=1024,bitrate-mode=2,latency=1,priority=0",
 		// The TV keeps its sound
-		"audio_codec=opus", "audio_source=playback", "audio_dup=true",
+		"audio_codec="+audioCodec, "audio_source=playback", "audio_dup=true",
 		// cleanup would delete the jar
 		"cleanup=false", "power_on=false", "clipboard_autosync=false")
 	c.command.Env = append(os.Environ(), "CLASSPATH="+jar)
@@ -118,10 +119,11 @@ func (c *capture) read(name string, conn net.Conn, handle frameHandler) {
 			config = data
 			continue
 		}
-		if name == "video" && flags&headerKeyFrame != 0 {
+		key := flags&headerKeyFrame != 0
+		if name == "video" && key {
 			data = append(append([]byte{}, config...), data...)
 		}
-		handle(data, time.Duration(flags&(headerKeyFrame-1))*time.Microsecond)
+		handle(data, time.Duration(flags&(headerKeyFrame-1))*time.Microsecond, key)
 	}
 }
 

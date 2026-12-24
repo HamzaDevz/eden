@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rejoindre la partie</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d12; color: #f2f4f8;
+    font: 18px/1.4 system-ui, sans-serif; overflow: hidden }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain }
+  main { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 20px;
+    align-items: center; justify-content: center; text-align: center; padding: 24px }
+  main.playing { background: none; pointer-events: none; justify-content: flex-start }
+  h1 { margin: 0; font-size: 34px }
+  p { margin: 0; max-width: 34em }
+  #pad.ok { color: #7be495 }
+  button { font: 600 22px system-ui, sans-serif; padding: 16px 44px; border: 0; border-radius: 14px;
+    background: #e60012; color: #fff; cursor: pointer }
+  .playing h1, .playing button, .playing #keys { display: none }
+  .playing p { background: #000a; padding: 8px 16px; border-radius: 10px }
+  p:empty { display: none }
+  #keys { font-size: 15px; opacity: .7 }
+</style>
+<video id="video" autoplay playsinline></video>
+<main id="panel">
+  <h1>Rejoindre la partie</h1>
+  <p id="pad">Branche ta manette, puis appuie sur un de ses boutons.</p>
+  <button id="join">Rejoindre</button>
+  <p id="status"></p>
+  <p id="keys">Sans manette, au clavier : flèches pour bouger, X attaque, C spécial, Espace saut,
+    B bouclier, V attraper, Entrée pour Start.</p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1);
+const video = $('video');
+let conn, channel, joined = false, lastPad, wakeLock;
+
+// Standard gamepad button numbers. The console reads them by place, as on an Xbox controller:
+// right attacks, bottom is special, top jumps. These keys sit at the same place on AZERTY and QWERTY
+const KEYS = { KeyX: 1, KeyC: 0, Space: 3, KeyB: 7, KeyV: 5, Enter: 9, Backspace: 8 };
+const ARROWS = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, -1], ArrowDown: [1, 1] };
+const held = new Set();
+addEventListener('keydown', e => {
+  if (joined && (e.code in KEYS || e.code in ARROWS)) { held.add(e.code); e.preventDefault(); }
+});
+addEventListener('keyup', e => held.delete(e.code));
+addEventListener('blur', () => held.clear());
+
+function currentPad() {
+  const pads = [...navigator.getGamepads()].filter(p => p && p.connected);
+  const active = pads.find(p => p.buttons.some(b => b.pressed));
+  if (active) lastPad = active.index;
+  return pads.find(p => p.index === lastPad) || pads[0];
+}
+
+function readState() {
+  let buttons = 0;
+  const triggers = [0, 0], sticks = [0, 0, 0, 0];
+  const pad = currentPad();
+  if (pad) {
+    pad.buttons.forEach((b, i) => { if (i < 16 && b.pressed) buttons |= 1 << i; });
+    triggers[0] = pad.buttons[6]?.value || 0;
+    triggers[1] = pad.buttons[7]?.value || 0;
+    for (let i = 0; i < 4; i++) sticks[i] = pad.axes[i] || 0;
+  }
+  for (const code of held) {
+    if (code in KEYS) buttons |= 1 << KEYS[code];
+    else sticks[ARROWS[code][0]] = ARROWS[code][1];
+  }
+  if (held.has('KeyB')) triggers[1] = 1;
+  return { pad, buttons: buttons >>> 0, triggers, sticks };
+}
+
+let sequence = 0, sent = '', sentAt = 0;
+function sendState() {
+  const { pad, buttons, triggers, sticks } = readState();
+  if (!joined) {
+    $('pad').textContent = pad ? 'Manette prête ✓' : 'Branche ta manette, puis appuie sur un de ses boutons.';
+    $('pad').className = pad ? 'ok' : '';
+  }
+  if (channel?.readyState !== 'open') return;
+  const key = [buttons, ...triggers, ...sticks].join();
+  if (key === sent && performance.now() - sentAt < 50) return;
+  sent = key;
+  sentAt = performance.now();
+  const data = new DataView(new ArrayBuffer(20));
+  data.setUint32(0, ++sequence, true);
+  data.setUint32(4, buttons, true);
+  triggers.forEach((v, i) => data.setInt16(8 + 2 * i, Math.round(v * 1023), true));
+  sticks.forEach((v, i) => data.setInt16(12 + 2 * i, Math.round(Math.max(-1, Math.min(1, v)) * 32767), true));
+  channel.send(data.buffer);
+}
+setInterval(sendState, 4);
+
+async function connect() {
+  conn?.close();
+  const pc = conn = new RTCPeerConnection({ iceServers: [
+    { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] });
+  const stream = new MediaStream();
+  pc.ontrack = ({ track, receiver }) => {
+    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
+    if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
+    stream.addTrack(track);
+    video.srcObject = stream;
+    video.play().catch(() => {});
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc !== conn) return;
+    if (pc.connectionState === 'connected') $('status').textContent = '';
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') retry();
+  };
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  sent = '';
+  channel = pc.createDataChannel('pad', { ordered: false, maxRetransmits: 0 });
+  await pc.setLocalDescription();
+  await new Promise(done => {
+    if (pc.iceGatheringState === 'complete') return done();
+    pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && done();
+    setTimeout(done, 2000);
+  });
+  const answer = await fetch('/join', { method: 'POST', body: pc.localDescription.sdp,
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/sdp' } });
+  if (answer.status === 403) {
+    $('status').textContent = 'Ce lien n’est plus bon, demandes-en un nouveau.';
+    return;
+  }
+  if (!answer.ok) throw new Error(answer.status);
+  await pc.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
+}
+
+let tries = 0;
+function retry() {
+  $('status').textContent = ++tries > 3
+    ? 'Toujours pas de connexion : essaie un autre réseau (box plutôt que 4G).'
+    : 'Connexion perdue, nouvel essai…';
+  setTimeout(() => connect().catch(retry), 2000);
+}
+
+const lockScreen = async () => {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+};
+document.addEventListener('visibilitychange', () => {
+  if (joined && !document.hidden) lockScreen();
+});
+
+$('join').onclick = () => {
+  joined = true;
+  $('panel').className = 'playing';
+  $('pad').textContent = '';
+  $('status').textContent = 'Connexion…';
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  lockScreen();
+  connect().catch(retry);
+};
+addEventListener('beforeunload', e => { if (joined) e.preventDefault(); });
+addEventListener('pagehide', () => conn?.close());
+</script>
+</html>

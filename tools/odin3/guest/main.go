@@ -101,12 +101,19 @@ func newAPI() (*webrtc.API, error) {
 		webrtc.WithInterceptorRegistry(interceptors)), nil
 }
 
-// sendTo packetizes frames onto a track at the time the console captured them
+// sendTo packetizes frames onto a track at the time the console captured them. Frames of a known
+// length follow each other exactly: browsers hear a hole in sound that is one sample late.
 func sendTo(track *webrtc.TrackLocalStaticRTP, payloader rtp.Payloader, rate uint32,
-	extension uint8) frameHandler {
+	extension uint8, length int64) frameHandler {
 	packetizer := rtp.NewPacketizer(1200, 0, 0, payloader, rtp.NewRandomSequencer(), rate)
+	next := int64(-1)
 	return func(data []byte, pts time.Duration) {
-		timestamp := uint32(int64(pts/time.Microsecond) * int64(rate) / 1000000)
+		now := int64(pts/time.Microsecond) * int64(rate) / 1000000
+		if gap := now - next; length != 0 && next >= 0 && max(gap, -gap) < int64(rate)/10 {
+			now = next
+		}
+		next = now + length
+		timestamp := uint32(now)
 		for _, packet := range packetizer.Packetize(data, 0) {
 			packet.Timestamp = timestamp
 			if extension != 0 {
@@ -264,8 +271,8 @@ func (s *server) show(g *guest, video, audio *webrtc.TrackLocalStaticRTP, sender
 		}
 	}
 	capture, err := startCapture(s.jar,
-		sendTo(video, &codecs.H264Payloader{}, 90000, delay),
-		sendTo(audio, &codecs.OpusPayloader{}, 48000, 0))
+		sendTo(video, &codecs.H264Payloader{}, 90000, delay, 0),
+		sendTo(audio, &codecs.OpusPayloader{}, 48000, 0, 960))
 	if err != nil {
 		log.Printf("Nothing to show: %v", err)
 		go g.close()

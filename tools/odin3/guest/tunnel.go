@@ -166,7 +166,9 @@ func (s *server) tunnel(w http.ResponseWriter, r *http.Request) {
 			log.Printf("Guest left the tunnel: %v", err)
 			return
 		}
-		if kind == websocket.MessageText {
+		if kind == websocket.MessageText && strings.HasPrefix(string(data), "sound") {
+			log.Printf("The guest's %.200q", data)
+		} else if kind == websocket.MessageText {
 			log.Printf("The guest needs a whole picture: %.200q", data)
 			g.refresh()
 		} else if len(data) == 4 {

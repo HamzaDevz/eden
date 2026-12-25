@@ -167,10 +167,19 @@ const SPEAKER = `registerProcessor('speaker', class extends AudioWorkletProcesso
     return true;
   }
 });`;
-let sound, speaker, opus = false;
+let sound, speaker, opus = false, peak = 0;
 const OPUS = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
 window.AudioDecoder?.isConfigSupported(OPUS).then(r => { opus = r.supported; }).catch(() => {});
-const play = samples => speaker?.port.postMessage(samples, [samples.buffer]);
+function play(samples) {
+  for (const s of samples) if (s > peak) peak = s;
+  speaker?.port.postMessage(samples, [samples.buffer]);
+}
+// Told to the console, which cannot hear whether the guest hears
+function tellSound() {
+  if (socket?.readyState !== 1) return;
+  socket.send(`sound ${sound.state} ${navigator.audioSession?.type} ${speaker ? '' : 'no speaker '}peak ${peak}`);
+  peak = 0;
+}
 function playDecoded(sound) {
   const count = sound.numberOfFrames, plane = new Float32Array(count), samples = new Int16Array(2 * count);
   for (const side of [0, 1]) {
@@ -183,8 +192,12 @@ function playDecoded(sound) {
 
 function openSpeaker() {
   if (sound) return sound.resume();
+  // Without this an iPhone set to silent mutes the game
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
   // Browsers only allow it from the click
   sound = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  sound.resume();
+  sound.onstatechange = tellSound;
   const url = URL.createObjectURL(new Blob([SPEAKER], { type: 'text/javascript' }));
   sound.audioWorklet.addModule(url).then(() => {
     speaker = new AudioWorkletNode(sound, 'speaker', { outputChannelCount: [2] });
@@ -223,7 +236,10 @@ function connectThroughTunnel() {
     error: e => { opus = false; ws.close(4002, 'sound ' + e.name); },
   });
   if (listener) listener.configure(OPUS);
-  ws.onopen = () => ws.send([token, listener ? 'opus' : 'raw', lost].join(' '));
+  ws.onopen = () => {
+    ws.send([token, listener ? 'opus' : 'raw', lost].join(' '));
+    setTimeout(() => { if (ws === socket) tellSound(); }, 5000);
+  };
   ws.onmessage = ({ data }) => {
     if (ws !== socket) return;
     heardAt = performance.now();
@@ -289,15 +305,17 @@ document.addEventListener('visibilitychange', () => {
   lockScreen();
   sound?.resume();
 });
+// A call or another app takes the sound away, and an iPhone may want a touch to give it back
+addEventListener('touchend', () => { if (sound && sound.state !== 'running') sound.resume(); });
 
 $('join').onclick = () => {
   joined = true;
   $('panel').className = 'playing';
   $('pad').textContent = '';
   $('status').textContent = 'Connexion…';
+  openSpeaker(); // first: going full screen uses the click up
   document.documentElement.requestFullscreen?.().catch(() => {});
   lockScreen();
-  openSpeaker();
   connect().catch(retry);
 };
 addEventListener('beforeunload', e => { if (joined) e.preventDefault(); });

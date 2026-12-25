@@ -133,13 +133,12 @@ func (s *server) tunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 	// The page never stays silent, even in the background
-	read := func() ([]byte, error) {
+	read := func() (websocket.MessageType, []byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, data, err := conn.Read(ctx)
-		return data, err
+		return conn.Read(ctx)
 	}
-	hello, err := read()
+	_, hello, err := read()
 	if err != nil {
 		return
 	}
@@ -162,12 +161,15 @@ func (s *server) tunnel(w http.ResponseWriter, r *http.Request) {
 	defer s.leave(g)
 	t.show()
 	for {
-		data, err := read()
+		kind, data, err := read()
 		if err != nil {
 			log.Printf("Guest left the tunnel: %v", err)
 			return
 		}
-		if len(data) == 4 {
+		if kind == websocket.MessageText {
+			log.Printf("The guest needs a whole picture: %.200q", data)
+			g.refresh()
+		} else if len(data) == 4 {
 			t.mutex.Lock()
 			t.seen = binary.LittleEndian.Uint32(data)
 			t.mutex.Unlock()

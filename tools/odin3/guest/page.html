@@ -193,15 +193,16 @@ function openSpeaker() {
 }
 
 // Told to the console on the next connection, to know what cuts a guest off
-let lost = 'first', heardAt = 0, acceleration = 'no-preference';
+let lost = 'first', heardAt = 0;
 function connectThroughTunnel() {
   const screen = $('screen'), context = screen.getContext('2d', { alpha: false, desynchronized: true });
   const ws = socket = new WebSocket(location.origin.replace('http', 'ws') + '/tunnel');
   ws.binaryType = 'arraybuffer';
   sent = '';
   heardAt = performance.now() + 5000; // the time to connect
-  let head;
-  const decoder = new VideoDecoder({
+  let decoder, head, trouble, askedAt = 0;
+  // iPhones drop a decoder at times: only the picture starts again, not the connection
+  const startDecoder = () => { head = undefined; decoder = new VideoDecoder({
     output: frame => {
       if (screen.width !== frame.displayWidth) screen.width = frame.displayWidth;
       if (screen.height !== frame.displayHeight) screen.height = frame.displayHeight;
@@ -211,10 +212,12 @@ function connectThroughTunnel() {
       $('status').textContent = '';
     },
     error: e => {
-      acceleration = acceleration === 'no-preference' ? 'prefer-software' : 'no-preference';
-      ws.close(4002, 'picture ' + e.name);
+      if (ws !== socket) return;
+      trouble = `picture ${e.name} ${e.message} ${document.hidden ? 'hidden' : ''}`;
+      startDecoder();
     },
-  });
+  }); };
+  startDecoder();
   const listener = opus && new AudioDecoder({
     output: playDecoded,
     error: e => { opus = false; ws.close(4002, 'sound ' + e.name); },
@@ -236,12 +239,17 @@ function connectThroughTunnel() {
     const picture = new Uint8Array(data, 5);
     // The first bytes are the start code and the sequence parameters, profile and level first.
     // They change with the quality
-    if (kind === 1 && decoder.state !== 'closed' && head !== (head = picture.slice(0, 24).join())) {
+    if (kind === 1 && head !== (head = picture.slice(0, 24).join())) {
       const profile = [...picture.subarray(5, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
-      decoder.configure({ codec: 'avc1.' + profile, optimizeForLatency: true,
-        hardwareAcceleration: acceleration });
+      decoder.configure({ codec: 'avc1.' + profile, optimizeForLatency: true });
     }
-    if (decoder.state !== 'configured') return;
+    if (decoder.state !== 'configured') {
+      if (performance.now() - askedAt > 1000) {
+        askedAt = performance.now();
+        ws.send(trouble || 'no whole picture');
+      }
+      return;
+    }
     decoder.decode(new EncodedVideoChunk({ type: kind === 1 ? 'key' : 'delta', data: picture,
       timestamp: new DataView(data).getUint32(1, true) * 16667 }));
   };

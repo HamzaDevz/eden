@@ -66,6 +66,9 @@ type server struct {
 	pad     *pad
 	heard   time.Time
 	padIdle time.Time
+
+	// The place of the picture in tunnelQualities, kept for a guest who comes back
+	level int
 }
 
 type guest struct {
@@ -240,7 +243,7 @@ func (s *server) welcome(offer string) (string, error) {
 					delay = uint8(extension.ID)
 				}
 			}
-			s.show(g, 8000000, "opus",
+			s.show(g, quality{1280, 8000000}, "opus",
 				sendTo(video, &codecs.H264Payloader{}, 90000, delay, 0),
 				sendTo(audio, &codecs.OpusPayloader{}, 48000, 0, 960))
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
@@ -284,13 +287,13 @@ func (s *server) admit(g *guest) {
 	}
 }
 
-func (s *server) show(g *guest, bitRate int, audioCodec string, video, audio frameHandler) {
+func (s *server) show(g *guest, q quality, audioCodec string, video, audio frameHandler) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	if g.closed || g.capture != nil {
 		return
 	}
-	capture, err := startCapture(s.jar, bitRate, audioCodec, video, audio)
+	capture, err := startCapture(s.jar, q, audioCodec, video, audio)
 	if err != nil {
 		log.Printf("Nothing to show: %v", err)
 		go g.close()
@@ -344,6 +347,9 @@ func (s *server) play(g *guest, state padState) {
 func (s *server) watchPad() {
 	for range time.Tick(100 * time.Millisecond) {
 		s.mutex.Lock()
+		if s.guest == nil && time.Since(s.padIdle) > padGrace {
+			s.level = 0
+		}
 		if s.pad != nil {
 			if s.guest == nil && time.Since(s.padIdle) > padGrace {
 				s.pad.close()

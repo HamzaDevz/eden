@@ -167,7 +167,20 @@ const SPEAKER = `registerProcessor('speaker', class extends AudioWorkletProcesso
     return true;
   }
 });`;
-let sound, speaker;
+let sound, speaker, opus = false;
+const OPUS = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
+window.AudioDecoder?.isConfigSupported(OPUS).then(r => { opus = r.supported; }).catch(() => {});
+const play = samples => speaker?.port.postMessage(samples, [samples.buffer]);
+function playDecoded(sound) {
+  const count = sound.numberOfFrames, plane = new Float32Array(count), samples = new Int16Array(2 * count);
+  for (const side of [0, 1]) {
+    sound.copyTo(plane, { planeIndex: Math.min(side, sound.numberOfChannels - 1), format: 'f32-planar' });
+    for (let i = 0; i < count; i++) samples[2 * i + side] = Math.max(-1, Math.min(1, plane[i])) * 32767;
+  }
+  sound.close();
+  play(samples);
+}
+
 function openSpeaker() {
   if (sound) return sound.resume();
   // Browsers only allow it from the click
@@ -179,11 +192,15 @@ function openSpeaker() {
   });
 }
 
+// Told to the console on the next connection, to know what cuts a guest off
+let lost = 'first', heardAt = 0, acceleration = 'no-preference';
 function connectThroughTunnel() {
   const screen = $('screen'), context = screen.getContext('2d', { alpha: false, desynchronized: true });
   const ws = socket = new WebSocket(location.origin.replace('http', 'ws') + '/tunnel');
   ws.binaryType = 'arraybuffer';
   sent = '';
+  heardAt = performance.now() + 5000; // the time to connect
+  let head;
   const decoder = new VideoDecoder({
     output: frame => {
       if (screen.width !== frame.displayWidth) screen.width = frame.displayWidth;
@@ -193,48 +210,76 @@ function connectThroughTunnel() {
       tries = 0;
       $('status').textContent = '';
     },
-    error: () => ws.close(),
+    error: e => {
+      acceleration = acceleration === 'no-preference' ? 'prefer-software' : 'no-preference';
+      ws.close(4002, 'picture ' + e.name);
+    },
   });
-  ws.onopen = () => ws.send(token);
+  const listener = opus && new AudioDecoder({
+    output: playDecoded,
+    error: e => { opus = false; ws.close(4002, 'sound ' + e.name); },
+  });
+  if (listener) listener.configure(OPUS);
+  ws.onopen = () => ws.send([token, listener ? 'opus' : 'raw', lost].join(' '));
   ws.onmessage = ({ data }) => {
+    if (ws !== socket) return;
+    heardAt = performance.now();
     const kind = new Uint8Array(data, 0, 1)[0];
     if (kind === 2) {
-      const samples = new Int16Array(data.slice(1));
-      speaker?.port.postMessage(samples, [samples.buffer]);
+      if (!listener) play(new Int16Array(data.slice(1)));
+      else if (listener.state === 'configured') {
+        listener.decode(new EncodedAudioChunk({ type: 'key', timestamp: heardAt * 1000, data: new Uint8Array(data, 1) }));
+      }
       return;
     }
     ws.send(data.slice(1, 5));
     const picture = new Uint8Array(data, 5);
-    if (kind === 1 && decoder.state === 'unconfigured') {
-      // The first bytes are the start code and the sequence parameters, profile and level first
+    // The first bytes are the start code and the sequence parameters, profile and level first.
+    // They change with the quality
+    if (kind === 1 && decoder.state !== 'closed' && head !== (head = picture.slice(0, 24).join())) {
       const profile = [...picture.subarray(5, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
-      decoder.configure({ codec: 'avc1.' + profile, optimizeForLatency: true });
+      decoder.configure({ codec: 'avc1.' + profile, optimizeForLatency: true,
+        hardwareAcceleration: acceleration });
     }
     if (decoder.state !== 'configured') return;
     decoder.decode(new EncodedVideoChunk({ type: kind === 1 ? 'key' : 'delta', data: picture,
       timestamp: new DataView(data).getUint32(1, true) * 16667 }));
   };
-  ws.onclose = ({ code }) => {
-    if (decoder.state !== 'closed') decoder.close();
+  ws.onclose = ({ code, reason }) => {
+    for (const d of [decoder, listener]) if (d && d.state !== 'closed') d.close();
     if (ws !== socket) return;
+    lost = [code, reason, document.hidden ? 'hidden' : '', navigator.onLine ? '' : 'offline',
+      Math.round(performance.now() - heardAt) + 'ms'].filter(Boolean).join(' ');
     if (code === 4403) $('status').textContent = 'Ce lien n’est plus bon, demandes-en un nouveau.';
     else retry();
   };
 }
+
+// A dead network says nothing: no close, no error
+setInterval(() => {
+  if (!joined || !socket || document.hidden || performance.now() - heardAt < 5000) return;
+  const silent = socket;
+  socket = undefined;
+  lost = 'silent';
+  silent.close(4003, 'silent');
+  retry();
+}, 1000);
 
 let tries = 0;
 function retry() {
   $('status').textContent = ++tries > 3
     ? 'Toujours pas de connexion : essaie un autre réseau, ou un navigateur à jour.'
     : 'Connexion perdue, nouvel essai…';
-  setTimeout(() => connect().catch(retry), 2000);
+  setTimeout(() => connect().catch(retry), tries > 1 ? 2000 : 300);
 }
 
 const lockScreen = async () => {
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
 };
 document.addEventListener('visibilitychange', () => {
-  if (joined && !document.hidden) lockScreen();
+  if (!joined || document.hidden) return;
+  lockScreen();
+  sound?.resume();
 });
 
 $('join').onclick = () => {
@@ -248,6 +293,6 @@ $('join').onclick = () => {
   connect().catch(retry);
 };
 addEventListener('beforeunload', e => { if (joined) e.preventDefault(); });
-addEventListener('pagehide', () => { conn?.close(); socket?.close(); });
+addEventListener('pagehide', () => { conn?.close(); socket?.close(4001, 'page closed'); });
 </script>
 </html>

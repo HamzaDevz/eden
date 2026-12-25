@@ -36,9 +36,14 @@ type capture struct {
 	lastReset time.Time
 }
 
+type quality struct {
+	size    int
+	bitRate int
+}
+
 type frameHandler func(data []byte, pts time.Duration, key bool)
 
-func startCapture(jar string, bitRate int, audioCodec string, video, audio frameHandler) (*capture, error) {
+func startCapture(jar string, q quality, audioCodec string, video, audio frameHandler) (*capture, error) {
 	var id [4]byte
 	rand.Read(id[:])
 	name := fmt.Sprintf("%08x", binary.BigEndian.Uint32(id[:])&0x7fffffff)
@@ -51,8 +56,8 @@ func startCapture(jar string, bitRate int, audioCodec string, video, audio frame
 	c := &capture{}
 	c.command = exec.Command("/system/bin/app_process", "/", "com.genymobile.scrcpy.Server",
 		scrcpyVersion, "scid="+name, "log_level=info", "send_device_meta=false",
-		"video_codec=h264", "max_size=1280", "max_fps=60",
-		fmt.Sprintf("video_bit_rate=%d", bitRate),
+		"video_codec=h264", "max_fps=60",
+		fmt.Sprintf("max_size=%d", q.size), fmt.Sprintf("video_bit_rate=%d", q.bitRate),
 		// Constrained baseline 3.2 at a constant bitrate: every browser decodes it without delay
 		"video_codec_options=profile=65536,level=1024,bitrate-mode=2,latency=1,priority=0",
 		// The TV keeps its sound

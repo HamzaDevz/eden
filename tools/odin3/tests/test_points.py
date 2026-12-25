@@ -44,25 +44,29 @@ def test_free_for_all_of_1_11_at_23_45(points):
 
 def test_free_for_all_without_a_ko(points):
     # Hamz falls 3 times (once to Bare, once to a CPU, once on his own) and KOs no one: whatever
-    # damage he dealt, it costs him NO_KO_POINTS between equals.
+    # damage he dealt, it costs him NO_KO_POINTS.
     last = {0: (3, {}, 0), 1: (0, {0: 1}, 1), 2: (0, {0: 1}, 2)}
-    assert match(points, {}, {0: "Hamz", 1: "Bare"}, last, {(0, 1): 200}) == {
-        "Hamz": (900_000, -100_000), "Bare": (1_010_000, 10_000)}
+    assert match(points, {}, {0: "Hamz", 1: "Bare"}, last, {(0, 1): 200},
+                 had={"ffa": {"Hamz": 1_500_000, "Bare": 1_500_000}}) == {
+        "Hamz": (500_000, -1_000_000), "Bare": (1_510_000, 10_000)}
 
 
-def test_free_for_all_without_a_ko_by_level(points):
-    # 400,000 points apart, the stronger was expected to score 10 KOs for 1.
-    last = {0: (1, {}, 0), 1: (1, {}, 1), 2: (0, {0: 1, 1: 1}, 2)}
-    got = match(points, {}, {0: "Hamz", 1: "Bare"}, last, had={"ffa": {"Hamz": 1_400_000, "Bare": 1_000_000}})
-    assert got == {"Hamz": (1_218_182, -181_818), "Bare": (981_818, -18_182)}
+def test_free_for_all_without_a_ko_whatever_the_level(points):
+    # 25/12 at 20:30: sofia, 3.4 million under the two others, lost nothing for her 0 KO.
+    last = {0: (1, {1: 1, 2: 1}, 0), 1: (1, {0: 1, 2: 1}, 1), 2: (2, {}, 2)}
+    had = {"ffa": {"Hamz": 4_959_787, "Bare": 4_920_050, "sofia": 1_544_672}}
+    got = match(points, {}, {0: "Hamz", 1: "Bare", 2: "sofia"}, last, had=had)
+    assert got["sofia"] == (544_672, -1_000_000)
+    # And the strongest loses no more.
+    last = {0: (1, {}, 0), 1: (0, {0: 1}, 1), 2: (0, {}, 2)}
+    got = match(points, {}, {0: "Hamz", 1: "sofia"}, last, had=had)
+    assert got["Hamz"] == (3_959_787, -1_000_000)
 
 
-def test_free_for_all_without_a_ko_among_several(points):
-    # Against one 400,000 stronger and one 400,000 weaker, as against equals.
-    last = {0: (1, {}, 0), 1: (0, {0: 1}, 1), 2: (0, {}, 2), 3: (0, {2: 1}, 3)}
-    got = match(points, {2: "Ultimus"}, {0: "Hamz", 1: "Bare"}, last,
-                had={"ffa": {"Bare": 1_400_000, "Ultimus": 600_000}})
-    assert got["Hamz"] == (900_000, -100_000)
+def test_free_for_all_without_a_ko_never_under_zero(points):
+    last = {0: (1, {}, 0), 1: (0, {0: 1}, 1), 2: (0, {}, 2)}
+    got = match(points, {}, {0: "Hamz", 1: "Bare"}, last, had={"ffa": {"Hamz": 544_672}})
+    assert got["Hamz"] == (0, -544_672)
 
 
 def test_free_for_all_a_ko_on_a_cpu_is_a_ko(points):

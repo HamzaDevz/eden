@@ -174,7 +174,7 @@ def base(nick):
 # SPREAD points apart, the stronger is expected to score 10 KOs for 1.
 START, KO_POINTS, SPREAD = 1_000_000, 20_000, 400_000
 DAMAGE_POINTS = 100  # in a free-for-all, for each % dealt to someone of the same points
-NO_KO_POINTS = 100_000  # in a free-for-all, what a match without a KO costs among equals
+NO_KO_POINTS = 1_000_000  # in a free-for-all, what a match without a KO costs, whatever the levels
 MODES = {"1v1": "1v1", "teams": "ÉQUIPES", "ffa": "FFA"}  # Points' modes and their badge labels
 
 
@@ -197,8 +197,8 @@ class Points:
     of another team is won from them and each fall costs (half of KO_POINTS for a fall to no one
     named: a CPU, a teammate, the fighter itself), but 1 on 1 a win never costs: the winner wins a
     KO on the loser at least, from them; in a free-for-all, the KOs and the damage dealt
-    to named fighters add, but a match without a KO (on anyone) costs NO_KO_POINTS instead, more
-    to the stronger, less to the weaker, as KOs are worth."""
+    to named fighters add, but a match without a KO (on anyone) costs NO_KO_POINTS instead,
+    the same to all: by level, it cost the weakest nothing."""
 
     def __init__(self, path, ais):
         self.path = os.path.expanduser(path)
@@ -292,11 +292,9 @@ class Points:
                 if i in names and j in names:
                     change[names[i]] += hurt * DAMAGE_POINTS * worth(i, j) / (KO_POINTS / 2)
             for i in names:
-                others = [j for j in names if j != i and j in now]
+                others = any(j != i and j in now for j in names)
                 if i in now and others and not any(n for j, n in now[i][1].items() if j != i):
-                    # Its expected share of the KOs against the others, a half among equals.
-                    expected = sum(worth(j, i) for j in others) / len(others) / KO_POINTS
-                    change[names[i]] = -2 * NO_KO_POINTS * expected
+                    change[names[i]] = -NO_KO_POINTS
         out = {}
         for name, d in change.items():
             new = max(round(had[name] + d), 0)

@@ -97,11 +97,20 @@ setInterval(sendState, 4);
 
 // Without sound rather than not at all, until the next touch
 function showVideo() {
-  video.play().catch(() => {
+  video.play().catch(e => {
+    if (e.name !== 'NotAllowedError') return; // cut short by the next one
     video.muted = true;
     video.play().catch(() => {});
   });
 }
+const tell = what => {
+  if (channel?.readyState === 'open') channel.send(what + (document.hidden ? ', hidden' : ''));
+};
+// iPhones stop the video by themselves, and leave the last picture on the screen
+video.onpause = () => {
+  tell('video paused');
+  setTimeout(() => { if (direct && !document.hidden && video.paused) showVideo(); }, 300);
+};
 
 async function connect() {
   conn?.close();
@@ -338,9 +347,12 @@ const lockScreen = async () => {
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
 };
 document.addEventListener('visibilitychange', () => {
-  if (!joined || document.hidden) return;
+  if (!joined) return;
+  tell('page is ' + document.visibilityState);
+  if (document.hidden) return;
   lockScreen();
   sound?.resume();
+  if (direct) showVideo();
 });
 // A call or another app takes the sound away, and an iPhone may want a touch to give it back
 addEventListener('touchend', () => {

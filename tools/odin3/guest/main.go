@@ -17,7 +17,6 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"flag"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -49,6 +48,9 @@ const (
 
 	// A guest whose network stalls twice within that time gets a lighter picture
 	stallsApart = 30 * time.Second
+
+	// The better picture comes back after that long without a stall, twice as long after each fall
+	calmAtFirst = 30 * time.Second
 )
 
 // Mobile networks waver: the lighter the picture, the sooner it is there
@@ -78,7 +80,9 @@ type server struct {
 	padIdle time.Time
 
 	// The place of the picture in qualities, kept for a guest who comes back
-	level int
+	level  int
+	calm   time.Duration
+	steady time.Time
 }
 
 type guest struct {
@@ -239,33 +243,35 @@ func (s *server) welcome(offer string) (string, error) {
 	}
 	// The interceptors only answer lost packets while the reports are read
 	go func() {
-		var troubled time.Time
+		var missed, losing time.Time
 		for {
 			packets, _, err := videoSender.ReadRTCP()
 			if err != nil {
 				return
 			}
-			trouble := ""
 			for _, packet := range packets {
 				switch packet := packet.(type) {
 				case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-					trouble = "missed a picture"
+					// Not the network's fault by itself: iPhones ask for it when their decoder fails or
+					// the page is hidden, again and again until they get a whole picture
+					if time.Since(missed) > 3*time.Second {
+						log.Print("The guest missed a picture")
+					}
+					missed = time.Now()
 					g.refresh()
 				case *rtcp.ReceiverReport:
 					for _, report := range packet.Reports {
-						if lost := int(report.FractionLost) * 100 / 256; lost >= 10 {
-							trouble = fmt.Sprintf("loses %d %% of the packets", lost)
+						lost := int(report.FractionLost) * 100 / 256
+						if lost < 10 {
+							continue
 						}
+						if time.Since(losing) > 3*time.Second {
+							log.Printf("The guest loses %d %% of the packets", lost)
+							s.stall(g)
+						}
+						losing = time.Now()
 					}
 				}
-			}
-			// Browsers ask again until they get a whole picture
-			if trouble != "" {
-				if time.Since(troubled) > 3*time.Second {
-					log.Printf("The guest %s", trouble)
-					s.stall(g)
-				}
-				troubled = time.Now()
 			}
 		}
 	}()
@@ -334,6 +340,7 @@ func (s *server) admit(g *guest) {
 	s.mutex.Lock()
 	previous := s.guest
 	s.guest = g
+	s.steady = time.Now()
 	if s.pad != nil {
 		// A page opened again counts from the start
 		s.pad.sequence = 0
@@ -368,14 +375,21 @@ func (s *server) stall(g *guest) {
 	s.mutex.Lock()
 	again := time.Since(g.stalled) < stallsApart
 	g.stalled = time.Now()
+	s.steady = g.stalled
 	if !again || s.guest != g || s.level == len(qualities)-1 {
 		s.mutex.Unlock()
 		return
 	}
 	s.level++
+	s.calm *= 2
+	g.stalled = time.Time{} // the lighter picture gets its own two chances
 	log.Printf("Lighter picture: %+v", qualities[s.level])
 	s.mutex.Unlock()
+	s.restart(g)
+}
 
+// restart shows the picture again at the quality of the moment
+func (s *server) restart(g *guest) {
 	g.mutex.Lock()
 	if g.capture != nil && !g.closed {
 		g.capture.stop()
@@ -439,7 +453,13 @@ func (s *server) watchPad() {
 	for range time.Tick(100 * time.Millisecond) {
 		s.mutex.Lock()
 		if s.guest == nil && time.Since(s.padIdle) > padGrace {
-			s.level = 0
+			s.level, s.calm = 0, calmAtFirst
+		}
+		if s.guest != nil && s.level > 0 && time.Since(s.steady) > s.calm {
+			s.level--
+			s.steady = time.Now()
+			log.Printf("Better picture: %+v", qualities[s.level])
+			go s.restart(s.guest)
 		}
 		if s.pad != nil {
 			if s.guest == nil && time.Since(s.padIdle) > padGrace {

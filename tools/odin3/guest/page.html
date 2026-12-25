@@ -95,6 +95,14 @@ function sendState() {
 }
 setInterval(sendState, 4);
 
+// Without sound rather than not at all, until the next touch
+function showVideo() {
+  video.play().catch(() => {
+    video.muted = true;
+    video.play().catch(() => {});
+  });
+}
+
 async function connect() {
   conn?.close();
   socket?.close();
@@ -109,10 +117,14 @@ async function connect() {
     if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
     stream.addTrack(track);
     video.srcObject = stream;
-    video.play().catch(() => {});
+    showVideo();
   };
   pc.onconnectionstatechange = () => {
     if (pc !== conn) return;
+    // Browsers take 15 more seconds to give up
+    if (pc.connectionState === 'disconnected') {
+      setTimeout(() => { if (pc === conn && pc.connectionState === 'disconnected') retry(); }, 2000);
+    }
     if (pc.connectionState === 'connected') {
       tries = 0;
       $('status').textContent = '';
@@ -167,7 +179,7 @@ const SPEAKER = `registerProcessor('speaker', class extends AudioWorkletProcesso
     return true;
   }
 });`;
-let sound, speaker, opus = false, peak = 0;
+let sound, speaker, opus = false, peak = 0, decoding = [];
 const OPUS = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
 window.AudioDecoder?.isConfigSupported(OPUS).then(r => { opus = r.supported; }).catch(() => {});
 function play(samples) {
@@ -180,6 +192,30 @@ function tellSound() {
   socket.send(`sound ${sound.state} ${navigator.audioSession?.type} ${speaker ? '' : 'no speaker '}peak ${peak}`);
   peak = 0;
 }
+// Told to the console too, to know where the delay comes from
+let before = {};
+async function tellPicture() {
+  if (socket?.readyState === 1 && decoding.length) {
+    decoding.sort((a, b) => a - b);
+    const at = part => Math.round(decoding[Math.floor((decoding.length - 1) * part)]);
+    socket.send(`picture: ${decoding.length} shown, ${at(.5)} ms to decode, one in twenty over ${at(.95)} ms`);
+    decoding = [];
+  }
+  if (channel?.readyState !== 'open') return;
+  let now = {}, trip;
+  (await conn.getStats()).forEach(s => {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') now = s;
+    if (s.type === 'candidate-pair' && s.nominated) trip = s.currentRoundTripTime;
+  });
+  const since = name => (now[name] || 0) - (before[name] || 0);
+  const each = (name, count) => Math.round(1000 * since(name) / since(count));
+  channel.send(`picture: ${since('framesDecoded')} shown, ${each('totalDecodeTime', 'framesDecoded')} ms to decode, ` +
+    `${each('jitterBufferDelay', 'jitterBufferEmittedCount')} ms waiting, ${Math.round(1000 * trip)} ms there and back, ` +
+    `${since('packetsLost')} packets lost, ${since('freezeCount')} freezes, ` +
+    `${video.paused ? 'paused' : 'playing'}${video.muted ? ' muted' : ''}`);
+  before = now;
+}
+setInterval(tellPicture, 30000);
 function playDecoded(sound) {
   const count = sound.numberOfFrames, plane = new Float32Array(count), samples = new Int16Array(2 * count);
   for (const side of [0, 1]) {
@@ -217,6 +253,7 @@ function connectThroughTunnel() {
   // iPhones drop a decoder at times: only the picture starts again, not the connection
   const startDecoder = () => { head = undefined; decoder = new VideoDecoder({
     output: frame => {
+      decoding.push(performance.now() - frame.timestamp / 1000);
       if (screen.width !== frame.displayWidth) screen.width = frame.displayWidth;
       if (screen.height !== frame.displayHeight) screen.height = frame.displayHeight;
       context.drawImage(frame, 0, 0);
@@ -267,7 +304,7 @@ function connectThroughTunnel() {
       return;
     }
     decoder.decode(new EncodedVideoChunk({ type: kind === 1 ? 'key' : 'delta', data: picture,
-      timestamp: new DataView(data).getUint32(1, true) * 16667 }));
+      timestamp: Math.round(heardAt * 1000) }));
   };
   ws.onclose = ({ code, reason }) => {
     for (const d of [decoder, listener]) if (d && d.state !== 'closed') d.close();
@@ -306,7 +343,13 @@ document.addEventListener('visibilitychange', () => {
   sound?.resume();
 });
 // A call or another app takes the sound away, and an iPhone may want a touch to give it back
-addEventListener('touchend', () => { if (sound && sound.state !== 'running') sound.resume(); });
+addEventListener('touchend', () => {
+  if (sound && sound.state !== 'running') sound.resume();
+  if (joined && direct && (video.muted || video.paused)) {
+    video.muted = false;
+    showVideo();
+  }
+});
 
 $('join').onclick = () => {
   joined = true;
@@ -314,6 +357,9 @@ $('join').onclick = () => {
   $('pad').textContent = '';
   $('status').textContent = 'Connexion…';
   openSpeaker(); // first: going full screen uses the click up
+  // iPhones only let a video play later on if it was asked to during the click
+  video.srcObject = new MediaStream();
+  video.play().catch(() => {});
   document.documentElement.requestFullscreen?.().catch(() => {});
   lockScreen();
   connect().catch(retry);

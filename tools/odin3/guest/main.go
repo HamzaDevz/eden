@@ -4,8 +4,9 @@
 // Lets one guest join a local multiplayer game from a browser: the page served here shows the
 // console's screen, plays its sound and turns the guest's gamepad into one of the console's.
 // Only the page and the handshake go through the Cloudflare tunnel, the game itself goes straight
-// to the guest over WebRTC. The link holds a secret made anew at each start, without which nothing
-// is given, and the guest never gets more than the picture, the sound and a gamepad.
+// to the guest over WebRTC, or through the tunnel too where no direct connection gets in. The link
+// holds a secret made anew at each start, without which nothing is given, and the guest never gets
+// more than the picture, the sound and a gamepad.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -44,7 +46,13 @@ const (
 
 	// A guest whose connection drops keeps their place in the game for that long
 	padGrace = time.Minute
+
+	// A guest whose network stalls twice within that time gets a lighter picture
+	stallsApart = 30 * time.Second
 )
+
+// Mobile networks waver: the lighter the picture, the sooner it is there
+var qualities = []quality{{1280, 4000000}, {1280, 2500000}, {960, 1500000}}
 
 //go:embed page.html
 var page []byte
@@ -54,6 +62,8 @@ var (
 
 	// Browsers hide the address of the machine behind such a name, but not the port
 	hiddenAddress = regexp.MustCompile(`(?m)^(a=candidate:\S+ 1 udp \d+ )[0-9a-f-]+\.local( .*)$`)
+
+	way = regexp.MustCompile(`(?m)^a=candidate:\S+ 1 udp \d+ (\S+) \d+ typ (\w+)`)
 )
 
 type server struct {
@@ -67,15 +77,19 @@ type server struct {
 	heard   time.Time
 	padIdle time.Time
 
-	// The place of the picture in tunnelQualities, kept for a guest who comes back
+	// The place of the picture in qualities, kept for a guest who comes back
 	level int
 }
 
 type guest struct {
-	conn    io.Closer
+	conn         io.Closer
+	audioCodec   string
+	video, audio frameHandler
+
 	mutex   sync.Mutex
 	capture *capture
 	closed  bool
+	stalled time.Time
 }
 
 func (g *guest) close() {
@@ -157,7 +171,9 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An IPv6 address is not translated on the way: the one asking is the one to connect to
-	if ip := net.ParseIP(r.Header.Get("Cf-Connecting-Ip")); ip != nil && ip.To4() == nil {
+	ip := net.ParseIP(r.Header.Get("Cf-Connecting-Ip"))
+	log.Printf("A guest asks over %s, reachable by %s", family(ip), ways(string(offer)))
+	if family(ip) == "IPv6" {
 		offer = hiddenAddress.ReplaceAll(offer, []byte("$0\n${1}"+ip.String()+"${2}"))
 	}
 	answer, err := s.welcome(string(offer))
@@ -170,13 +186,32 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, answer)
 }
 
+func family(ip net.IP) string {
+	switch {
+	case ip == nil:
+		return "a hidden address"
+	case ip.To4() == nil:
+		return "IPv6"
+	}
+	return "IPv4"
+}
+
+// ways lists how a side can be reached, without its addresses
+func ways(sdp string) string {
+	var list []string
+	for _, candidate := range way.FindAllStringSubmatch(sdp, -1) {
+		list = append(list, family(net.ParseIP(candidate[1]))+" "+candidate[2])
+	}
+	return strings.Join(list, ", ")
+}
+
 func (s *server) welcome(offer string) (string, error) {
 	conn, err := s.api.NewPeerConnection(webrtc.Configuration{ICEServers: []webrtc.ICEServer{
 		{URLs: []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}}}})
 	if err != nil {
 		return "", err
 	}
-	g := &guest{conn: conn}
+	g := &guest{conn: conn, audioCodec: "opus"}
 	fail := func(err error) (string, error) {
 		g.close()
 		return "", err
@@ -204,16 +239,33 @@ func (s *server) welcome(offer string) (string, error) {
 	}
 	// The interceptors only answer lost packets while the reports are read
 	go func() {
+		var troubled time.Time
 		for {
 			packets, _, err := videoSender.ReadRTCP()
 			if err != nil {
 				return
 			}
+			trouble := ""
 			for _, packet := range packets {
-				switch packet.(type) {
+				switch packet := packet.(type) {
 				case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+					trouble = "missed a picture"
 					g.refresh()
+				case *rtcp.ReceiverReport:
+					for _, report := range packet.Reports {
+						if lost := int(report.FractionLost) * 100 / 256; lost >= 10 {
+							trouble = fmt.Sprintf("loses %d %% of the packets", lost)
+						}
+					}
 				}
+			}
+			// Browsers ask again until they get a whole picture
+			if trouble != "" {
+				if time.Since(troubled) > 3*time.Second {
+					log.Printf("The guest %s", trouble)
+					s.stall(g)
+				}
+				troubled = time.Now()
 			}
 		}
 	}()
@@ -227,6 +279,10 @@ func (s *server) welcome(offer string) (string, error) {
 
 	conn.OnDataChannel(func(channel *webrtc.DataChannel) {
 		channel.OnMessage(func(message webrtc.DataChannelMessage) {
+			if message.IsString {
+				log.Printf("The guest's %.200q", message.Data)
+				return
+			}
 			s.input(g, message.Data)
 		})
 	})
@@ -235,7 +291,8 @@ func (s *server) welcome(offer string) (string, error) {
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
 			if pair, err := videoSender.Transport().ICETransport().GetSelectedCandidatePair(); err == nil && pair != nil {
-				log.Printf("Through %s to %s %s", pair.Local.Typ, pair.Remote.Typ, pair.Remote.Protocol)
+				log.Printf("Through %s to %s over %s", pair.Local.Typ, pair.Remote.Typ,
+					family(net.ParseIP(pair.Remote.Address)))
 			}
 			var delay uint8
 			for _, extension := range videoSender.GetParameters().HeaderExtensions {
@@ -243,9 +300,9 @@ func (s *server) welcome(offer string) (string, error) {
 					delay = uint8(extension.ID)
 				}
 			}
-			s.show(g, quality{1280, 8000000}, "opus",
-				sendTo(video, &codecs.H264Payloader{}, 90000, delay, 0),
-				sendTo(audio, &codecs.OpusPayloader{}, 48000, 0, 960))
+			g.video = sendTo(video, &codecs.H264Payloader{}, 90000, delay, 0)
+			g.audio = sendTo(audio, &codecs.OpusPayloader{}, 48000, 0, 960)
+			s.show(g)
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			s.leave(g)
 		}
@@ -287,19 +344,45 @@ func (s *server) admit(g *guest) {
 	}
 }
 
-func (s *server) show(g *guest, q quality, audioCodec string, video, audio frameHandler) {
+func (s *server) show(g *guest) {
+	s.mutex.Lock()
+	q := qualities[s.level]
+	s.mutex.Unlock()
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	if g.closed || g.capture != nil {
 		return
 	}
-	capture, err := startCapture(s.jar, q, audioCodec, video, audio)
+	capture, err := startCapture(s.jar, q, g.audioCodec, g.video, g.audio)
 	if err != nil {
 		log.Printf("Nothing to show: %v", err)
 		go g.close()
 		return
 	}
 	g.capture = capture
+}
+
+// stall is told each time a guest's network falls behind, and starts the picture again at the next
+// quality down when that happens too often
+func (s *server) stall(g *guest) {
+	s.mutex.Lock()
+	again := time.Since(g.stalled) < stallsApart
+	g.stalled = time.Now()
+	if !again || s.guest != g || s.level == len(qualities)-1 {
+		s.mutex.Unlock()
+		return
+	}
+	s.level++
+	log.Printf("Lighter picture: %+v", qualities[s.level])
+	s.mutex.Unlock()
+
+	g.mutex.Lock()
+	if g.capture != nil && !g.closed {
+		g.capture.stop()
+		g.capture = nil
+	}
+	g.mutex.Unlock()
+	s.show(g)
 }
 
 func (s *server) leave(g *guest) {

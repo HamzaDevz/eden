@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,59 +26,49 @@ const (
 	// and before they start again
 	caughtUp = 8
 
-	// A guest who falls behind twice within that time gets a lighter picture
-	stallsApart = 30 * time.Second
+	// How often the time pictures take is written down
+	tellEvery = 30 * time.Second
 )
-
-// Lighter than the direct connection: the tunnel carries nothing else, but mobile networks waver
-var tunnelQualities = []quality{{1280, 4000000}, {1280, 2500000}, {960, 1500000}}
 
 // tunnelled shows the game through the page's own tunnel, for guests whose network lets no direct
 // connection in, as 5G does. TCP never loses a picture but falls behind instead: the page says
 // which ones it got, and the console skips some rather than showing the past.
 type tunnelled struct {
 	*websocket.Conn
-	server     *server
-	guest      *guest
-	audioCodec string
+	server *server
+	guest  *guest
 
 	mutex    sync.Mutex
 	sent     uint32
 	seen     uint32
 	skipping bool
-	stalled  time.Time
+	sentAt   [64]time.Time
+	delays   []time.Duration
+	told     time.Time
 }
 
 func (t *tunnelled) Close() error {
 	return t.CloseNow()
 }
 
-func (t *tunnelled) show() {
-	t.server.mutex.Lock()
-	q := tunnelQualities[t.server.level]
-	t.server.mutex.Unlock()
-	t.server.show(t.guest, q, t.audioCodec, t.picture, t.sound)
-}
-
-// lighten starts the picture again at the next quality down
-func (t *tunnelled) lighten() {
-	s, g := t.server, t.guest
-	s.mutex.Lock()
-	if s.guest != g || s.level == len(tunnelQualities)-1 {
-		s.mutex.Unlock()
+// arrived notes that the guest got a picture, and how long that took there and back
+func (t *tunnelled) arrived(number uint32) {
+	t.mutex.Lock()
+	defer t.mutex.Unlock()
+	if number > t.sent {
 		return
 	}
-	s.level++
-	log.Printf("Lighter picture: %+v", tunnelQualities[s.level])
-	s.mutex.Unlock()
-
-	g.mutex.Lock()
-	if g.capture != nil && !g.closed {
-		g.capture.stop()
-		g.capture = nil
+	if t.seen = number; t.sent-number < uint32(len(t.sentAt)) {
+		t.delays = append(t.delays, time.Since(t.sentAt[number%uint32(len(t.sentAt))]))
 	}
-	g.mutex.Unlock()
-	t.show()
+	if len(t.delays) == 0 || time.Since(t.told) < tellEvery {
+		return
+	}
+	slices.Sort(t.delays)
+	n := len(t.delays)
+	log.Printf("Pictures there and back: %d ms, one in twenty over %d ms, %d ms at worst",
+		t.delays[n/2].Milliseconds(), t.delays[n*19/20].Milliseconds(), t.delays[n-1].Milliseconds())
+	t.delays, t.told = nil, time.Now()
 }
 
 func (t *tunnelled) send(message []byte) {
@@ -94,10 +85,7 @@ func (t *tunnelled) picture(data []byte, _ time.Duration, key bool) {
 	} else if !t.skipping && behind > maxBehind {
 		t.skipping = true
 		log.Print("The guest is behind, skipping pictures")
-		if time.Since(t.stalled) < stallsApart {
-			go t.lighten()
-		}
-		t.stalled = time.Now()
+		go t.server.stall(t.guest)
 	}
 	if t.skipping {
 		t.mutex.Unlock()
@@ -108,6 +96,7 @@ func (t *tunnelled) picture(data []byte, _ time.Duration, key bool) {
 	}
 	t.sent++
 	number := t.sent
+	t.sentAt[number%uint32(len(t.sentAt))] = time.Now()
 	t.mutex.Unlock()
 
 	kind := byte(pictureDelta)
@@ -150,31 +139,30 @@ func (s *server) tunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	t := &tunnelled{Conn: conn, server: s, audioCodec: "raw"}
+	t := &tunnelled{Conn: conn, server: s, told: time.Now()}
+	g := &guest{conn: t, audioCodec: "raw", video: t.picture, audio: t.sound}
 	if strings.HasPrefix(about, "opus") {
-		t.audioCodec = "opus"
+		g.audioCodec = "opus"
 	}
-	g := &guest{conn: t}
 	t.guest = g
 	log.Printf("Guest connected through the tunnel: %.200q %.200q", about, r.UserAgent())
 	s.admit(g)
 	defer s.leave(g)
-	t.show()
+	s.show(g)
 	for {
 		kind, data, err := read()
 		if err != nil {
 			log.Printf("Guest left the tunnel: %v", err)
 			return
 		}
-		if kind == websocket.MessageText && strings.HasPrefix(string(data), "sound") {
+		if kind == websocket.MessageText &&
+			(strings.HasPrefix(string(data), "sound") || strings.HasPrefix(string(data), "picture:")) {
 			log.Printf("The guest's %.200q", data)
 		} else if kind == websocket.MessageText {
 			log.Printf("The guest needs a whole picture: %.200q", data)
 			g.refresh()
 		} else if len(data) == 4 {
-			t.mutex.Lock()
-			t.seen = binary.LittleEndian.Uint32(data)
-			t.mutex.Unlock()
+			t.arrived(binary.LittleEndian.Uint32(data))
 		} else {
 			s.input(g, data)
 		}

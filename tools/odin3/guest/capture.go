@@ -59,7 +59,9 @@ func startCapture(jar string, q quality, audioCodec string, video, audio frameHa
 		"video_codec=h264", "max_fps=60",
 		fmt.Sprintf("max_size=%d", q.size), fmt.Sprintf("video_bit_rate=%d", q.bitRate),
 		// Constrained baseline 3.2 at a constant bitrate: every browser decodes it without delay
-		"video_codec_options=profile=65536,level=1024,bitrate-mode=2,latency=1,priority=0",
+		"video_codec_options=profile=65536,level=1024,bitrate-mode=2,latency=1,priority=0,"+
+			// Qualcomm's encoder gives each picture back in 9 ms instead of 13
+			"vendor.qti-ext-enc-low-latency.enable=1",
 		// The TV keeps its sound
 		"audio_codec="+audioCodec, "audio_source=playback", "audio_dup=true",
 		// cleanup would delete the jar

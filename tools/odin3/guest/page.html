@@ -48,6 +48,15 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => held.delete(e.code));
 addEventListener('blur', () => held.clear());
 
+// What the guest's own device adds: how often its gamepad moves, how long a received picture waits for the screen
+let padAt = 0, padGaps = [], waits = [], presented = 0;
+const middle = list => list.length ? Math.round(list.sort((x, y) => x - y)[list.length >> 1]) : '?';
+function onPicture(now, about) {
+  presented++;
+  if (about.receiveTime) waits.push(about.expectedDisplayTime - about.receiveTime);
+  video.requestVideoFrameCallback(onPicture);
+}
+
 function currentPad() {
   const pads = [...navigator.getGamepads()].filter(p => p && p.connected);
   const active = pads.find(p => p.buttons.some(b => b.pressed));
@@ -60,6 +69,10 @@ function readState() {
   const triggers = [0, 0], sticks = [0, 0, 0, 0];
   const pad = currentPad();
   if (pad) {
+    if (pad.timestamp !== padAt) {
+      if (pad.timestamp - padAt < 40) padGaps.push(pad.timestamp - padAt);
+      padAt = pad.timestamp;
+    }
     pad.buttons.forEach((b, i) => { if (i < 16 && b.pressed) buttons |= 1 << i; });
     triggers[0] = pad.buttons[6]?.value || 0;
     triggers[1] = pad.buttons[7]?.value || 0;
@@ -221,8 +234,12 @@ async function tellPicture() {
   channel.send(`picture: ${since('framesDecoded')} shown, ${each('totalDecodeTime', 'framesDecoded')} ms to decode, ` +
     `${each('jitterBufferDelay', 'jitterBufferEmittedCount')} ms waiting, ${Math.round(1000 * trip)} ms there and back, ` +
     `${since('packetsLost')} packets lost, ${since('freezeCount')} freezes, ` +
+    `${presented} on screen ${middle(waits)} ms after they came, gamepad every ${middle(padGaps)} ms, ` +
     `${video.paused ? 'paused' : 'playing'}${video.muted ? ' muted' : ''}`);
   before = now;
+  presented = 0;
+  padGaps = [];
+  waits = [];
 }
 setInterval(tellPicture, 30000);
 function playDecoded(sound) {
@@ -365,6 +382,7 @@ addEventListener('touchend', () => {
 
 $('join').onclick = () => {
   joined = true;
+  video.requestVideoFrameCallback?.(onPicture);
   $('panel').className = 'playing';
   $('pad').textContent = '';
   $('status').textContent = 'Connexion…';

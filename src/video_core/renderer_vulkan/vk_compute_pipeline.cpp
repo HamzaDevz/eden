@@ -310,6 +310,10 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         uses_descriptor_buffer && scheduler.UpdateDescriptorBufferChunk(descriptor_buffer_chunk)};
 
     const bool is_rescaling = !info.texture_descriptors.empty() || !info.image_descriptors.empty();
+
+    // End the render pass before binding. Turnip emits the compute state when it is bound: on Adreno
+    // 8xx, a dispatch whose state was emitted before a tiled pass can hang the GPU.
+    scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([this, descriptor_data, is_rescaling, descriptor_buffer_offset,
                       descriptor_buffer_chunk, bind_descriptor_buffer,
                       rescaling_data = rescaling.Data()](vk::CommandBuffer cmdbuf) {

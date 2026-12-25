@@ -426,6 +426,14 @@ func (s *server) play(g *guest, state padState) {
 	s.pad.report(state)
 }
 
+// asleep keeps the gamepad of a guest who left until the console is used again: AYN's service makes
+// the other gamepads anew when one goes, which once woke the console up with the game and its sound
+func asleep() bool {
+	state, err := exec.Command("dumpsys", "power").Output()
+	return err == nil && bytes.Contains(state, []byte("mWakefulness=")) &&
+		!bytes.Contains(state, []byte("mWakefulness=Awake"))
+}
+
 // watchPad lets go of the buttons of a silent guest, then takes the gamepad of one who left
 func (s *server) watchPad() {
 	for range time.Tick(100 * time.Millisecond) {
@@ -435,9 +443,13 @@ func (s *server) watchPad() {
 		}
 		if s.pad != nil {
 			if s.guest == nil && time.Since(s.padIdle) > padGrace {
-				s.pad.close()
-				s.pad = nil
-				log.Print("The guest's gamepad is out")
+				if asleep() {
+					s.padIdle = time.Now()
+				} else {
+					s.pad.close()
+					s.pad = nil
+					log.Print("The guest's gamepad is out")
+				}
 			} else if time.Since(s.heard) > silence {
 				s.pad.rest()
 			}

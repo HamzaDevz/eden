@@ -89,6 +89,22 @@ while :; do
     sleep 2
 done &
 
+# ES-DE keeps the screen on for good: woken by its charger on 12/26, the console played game previews
+# until someone noticed. Asleep after 10 min untouched there, except on the TV, whose dock does not
+# always give the picture back after a sleep
+while :; do
+    sleep 60
+    [ "$(cat /sys/class/drm/card0-DP-1/status)" = connected ] && continue
+    power=$(dumpsys power | grep -E 'mWakefulness=|lastUserActivityTime=')
+    idle=${power##*lastUserActivityTime=*\(}
+    idle=${idle%% ms ago*}
+    case "$power" in *mWakefulness=Awake*) ;; *) continue ;; esac
+    [ "$idle" -ge 600000 ] 2>/dev/null || continue
+    dumpsys activity activities | grep -q 'ResumedActivity:.*org\.es_de\.frontend' || continue
+    input keyevent SLEEP
+    log "Untouched for $((idle / 60000)) min in ES-DE, asleep"
+done &
+
 # The dock's link, to understand each time the TV stays black: the kernel only keeps about an hour
 [ "$(stat -c %s $L/dock.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv $L/dock.log $L/dock.log.1
 dmesg -w | grep --line-buffered -v -e audit -e '(O)' | grep --line-buffered -iE 'dp_display|altmode|ucsi|typec|dwc3|xhci|hdcp|usb [0-9]' | while read -r line; do

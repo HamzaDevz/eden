@@ -6,7 +6,7 @@ compatibility_date = "2026-10-06"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/g/*", "/pc/*"]
+run_worker_first = true
 
 [[durable_objects.bindings]]
 name = "GROUP"

@@ -10,6 +10,9 @@ let state;
 let skew = 0;
 let install;
 
+// The installed app has to open with this very link, so the manifest carries it
+document.head.append(Object.assign(document.createElement("link"), { rel: "manifest", href: `/g/${room}/manifest.json` }));
+
 async function api(path, body) {
 	const answer = await fetch(`/api/${path}`, {
 		method: "POST", body: JSON.stringify(body),
@@ -41,35 +44,32 @@ function when(time, short) {
 	return days < 7 ? day.toLocaleDateString("fr", { weekday: "long" }) : `le ${day.toLocaleDateString("fr", { day: "numeric", month: "long" })}`;
 }
 
-/* Joining */
-
-async function enter(who) {
-	try {
-		const joined = await api("join", { key: room, ...who });
-		token = joined.token;
-		localStorage.setItem(store, token);
-		start();
-	} catch (error) {
-		$("problem").textContent = error.message;
-	}
-}
+/* Joining: a request, which the owner accepts from their own app */
 
 async function askName() {
 	$("ios").hidden = true;
 	try {
-		const { people, covers } = await api("people", { key: room });
-		$("covers").replaceChildren(...(covers.length ? covers.map((cover) => box({ cover, game: "" })) : [make("img", { src: "/icon.svg", alt: "" })]));
-		$("names").replaceChildren(...people.map(({ id, name }) => make("button", { type: "button", className: "quiet", textContent: name, onclick: () => enter({ id }) })));
-		$("known").hidden = !people.length;
+		await api("knock", { key: room });
 		$("who").hidden = false;
 	} catch (error) {
 		$("problem").textContent = `${error.message}. Demande le lien à la personne qui te l'a envoyé.`;
 	}
 }
 
-$("who").onsubmit = (event) => {
+$("who").onsubmit = async (event) => {
 	event.preventDefault();
-	enter({ name: $("name").value });
+	$("problem").textContent = "";
+	try {
+		token = (await api("join", { key: room, name: $("name").value })).token;
+		localStorage.setItem(store, token);
+		connect();
+	} catch (error) {
+		$("problem").textContent = error.message;
+	}
+};
+$("cancel").onclick = async () => {
+	await api("leave", {}).catch(() => {});
+	forget();
 };
 $("skip").onclick = askName;
 
@@ -252,6 +252,38 @@ function step(text, label, action, { done, className = "main" } = {}) {
 	return make("div", {}, make("p", { textContent: text }), button, problem);
 }
 
+/* The door, on the owner's devices: who wants to come in, and what may be sent away */
+
+function decide(text, className, path, id, sure) {
+	const button = make("button", { className, textContent: text });
+	button.onclick = async () => {
+		if (sure && button.textContent !== sure) return void (button.textContent = sure);
+		button.disabled = true;
+		await api(path, { id }).catch((error) => (button.textContent = error.message));
+	};
+	return button;
+}
+
+let guarded;
+function drawDoor() {
+	const { requests = [], devices = [], owner, me } = state;
+	const wanted = JSON.stringify([requests, devices, owner, new Date().getDate()]);
+	if (guarded === wanted) return;
+	guarded = wanted;
+	const name = state.people.find((p) => p.id === owner)?.name;
+	$("door").textContent = !name ? "" : owner === me ? "Chaque nouvel appareil attend ton accord." : `${name} accepte chaque nouvel appareil.`;
+	$("requests").replaceChildren(...requests.map((r) => make("li", {},
+		make("div", {}, make("h2", { textContent: r.person ? `${r.name}, sur un nouvel appareil` : `${r.name} veut entrer` }),
+			make("p", { textContent: `${r.label}, ${when(r.at)}.${r.person === me ? " C'est ton prénom : n'accepte que si c'est toi." : ""}` })),
+		make("div", {}, decide("Accepter", "main", "accept", r.id), decide("Refuser", "quiet", "refuse", r.id)))));
+	$("devices").hidden = !devices.length;
+	$("devices").querySelector("ul").replaceChildren(...devices.map((d) => make("li", {},
+		make("div", {}, make("b", { textContent: d.person === me ? "Toi" : d.name }), make("small", {
+			textContent: [{ console: "Console", pc: "Jeux de son PC" }[d.kind] ?? d.label ?? "Appareil", d.since && `accepté ${when(d.since, true)}`].filter(Boolean).join(", "),
+		})),
+		d.mine ? make("small", { textContent: "Cet appareil" }) : decide("Retirer", "quiet", "remove", d.id, "Retirer vraiment ?"))));
+}
+
 let drawn;
 function drawSetup() {
 	const pushable = "PushManager" in window && "Notification" in window;
@@ -283,6 +315,7 @@ function draw() {
 	drawRecent();
 	drawSheet();
 	drawSetup();
+	drawDoor();
 	$("leave").textContent = `Tu n'es pas ${state.people.find((p) => p.id === state.me).name} ?`;
 }
 $("share").onclick = async () => {
@@ -293,6 +326,8 @@ $("share").onclick = async () => {
 	setTimeout(() => ($("share").textContent = "Partager le lien"), 2500);
 };
 $("leave").onclick = async () => {
+	const sure = "Quitter sur cet appareil ? Pour revenir, il faudra une nouvelle demande.";
+	if ($("leave").textContent !== sure) return void ($("leave").textContent = sure);
 	const subscription = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
 	await subscription?.unsubscribe();
 	await api("leave", {}).catch(() => {});
@@ -312,19 +347,35 @@ function connect() {
 	mine.onmessage = ({ data }) => {
 		if (data === "pong") return;
 		wait = 1000;
-		state = JSON.parse(data);
+		const news = JSON.parse(data);
+		if (news.gone) return mine.onclose({ code: news.gone });
+		$("join").hidden = !news.waiting;
+		if (news.waiting) {
+			$("ios").hidden = $("who").hidden = true;
+			$("waiting").hidden = false;
+			return;
+		}
+		state = news;
 		skew = state.now - Date.now();
 		$("offline").hidden = true;
 		$("app").hidden = false;
 		draw();
 	};
 	mine.onclose = ({ code }) => {
+		mine.onclose = mine.onmessage = null;
 		clearInterval(ping);
 		if (socket !== mine) return;
 		socket = null;
 		if (code === 4001) return forget();
+		if (code === 4003) {
+			localStorage.removeItem(store);
+			token = null;
+			$("waiting").hidden = true;
+			$("problem").textContent = "Ta demande n'a pas été acceptée.";
+			return askName();
+		}
 		if (phone && document.hidden) return;
-		$("app").hidden = false;
+		$("app").hidden = !$("join").hidden;
 		$("offline").hidden = false;
 		lost = setTimeout(connect, wait);
 		wait = Math.min(wait * 2, 30e3);
@@ -345,13 +396,8 @@ function forget() {
 	location.reload();
 }
 
-function start() {
-	$("join").hidden = true;
-	connect();
-}
-
 navigator.serviceWorker?.register("/sw.js");
-if (token) start();
+if (token) connect();
 else {
 	$("join").hidden = false;
 	if (ios && !installed) {

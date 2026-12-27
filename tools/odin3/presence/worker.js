@@ -1,8 +1,9 @@
 // "Qui joue ?": the group's page, its live list of who plays what, and the notifications.
-//   /g/<key>              the app; whoever has the link is in the group
-//   POST /api/people      {key} -> names already taken, and the last covers for the way in
-//   POST /api/join        {key, name} or {key, id} -> {token}; {console: true} for a shared console
-//   GET  /api/live        WebSocket, subprotocols "quijoue" and the token: the whole state at each change
+//   /g/<key>              the app; whoever has the link may ask to come in, the owner accepts each device
+//   POST /api/knock       {key} -> 403 when the link is no longer good
+//   POST /api/join        {key, name} -> {token}, which opens nothing until the owner accepts it
+//   GET  /api/live        WebSocket, subprotocols "quijoue" and the token: the whole state at each change,
+//                         or {waiting: name}, then nothing before the owner accepts
 //   POST /api/push        the browser's push subscription, or null
 //   POST /api/mute        {game, muted}
 //   POST /api/code        a one-time code for the PC app, carried by the name of the downloaded file
@@ -12,6 +13,14 @@
 //                         -> {art: true} when the pictures of that game are missing
 //   POST /api/art?kind=   cover or scene, the picture itself: for the game this device is playing
 //   GET  /api/art/<id>    one of them
+// For the owner's devices, and for deploy.sh with the ADMIN secret:
+//   POST /api/accept      {id} of a request
+//   POST /api/refuse      {id} of a request
+//   POST /api/remove      {id} of a device
+// For deploy.sh alone:
+//   POST /api/people      everyone, their devices and the requests
+//   POST /api/owner       {id} of the person who accepts the others
+//   POST /api/console     {name} -> {token} for a shared console
 import { DurableObject } from "cloudflare:workers";
 import { newKeys, send } from "./push.js";
 import { due, next, online, report } from "./rules.js";
@@ -20,6 +29,7 @@ const json = (data, status = 200) => Response.json(data, { status });
 const random = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
 const HUE = "#26304d";
 const PICTURE = 1.9e6; // a row holds 2 MB
+const WAITING = 10; // requests at once, so that nobody floods the owner
 const clean = (s, max) => (typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "") || null;
 
 function lasted(ms) {
@@ -27,9 +37,15 @@ function lasted(ms) {
 	return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 }
 
+const KINDS = [["iPhone", /iPhone/], ["iPad", /iPad/], ["Android", /Android/], ["PC Windows", /Windows/], ["Mac", /Macintosh/]];
+const label = (request) => KINDS.find(([, sign]) => sign.test(request.headers.get("User-Agent")))?.[0] ?? "autre appareil";
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
+		if (url.protocol === "http:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
+			return Response.redirect(`https://${url.host}${url.pathname}${url.search}`, 301);
+		}
 		const [, root, key, file] = url.pathname.split("/");
 		if (root === "api") return env.GROUP.get(env.GROUP.idFromName("group")).fetch(request);
 		if (root === "g" && file === "manifest.json") {
@@ -39,7 +55,14 @@ export default {
 				icons: [192, 512].map((n) => ({ src: `/icon-${n}.png`, sizes: `${n}x${n}`, type: "image/png", purpose: "any maskable" })),
 			});
 		}
-		if (root === "g") return env.ASSETS.fetch(new URL("/", url));
+		if (root === "g") {
+			const page = new Response((await env.ASSETS.fetch(new URL("/", url))).body, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } });
+			// Only our own files run, and no other site can show the page to have its buttons touched
+			page.headers.set("Content-Security-Policy", `default-src 'self'; connect-src 'self' ${url.origin.replace("http", "ws")}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`);
+			page.headers.set("Referrer-Policy", "no-referrer");
+			page.headers.set("X-Content-Type-Options", "nosniff");
+			return page;
+		}
 		if (root === "pc" && /^QuiJoue-[A-Z2-9]{8}\.exe$/.test(key)) {
 			const exe = await env.ASSETS.fetch(new URL("/QuiJoue.exe", url));
 			return new Response(exe.body, {
@@ -47,7 +70,7 @@ export default {
 				headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${key}"` },
 			});
 		}
-		return new Response("Rien ici", { status: 404 });
+		return root ? env.ASSETS.fetch(request) : new Response("Rien ici", { status: 404 });
 	},
 };
 
@@ -60,7 +83,19 @@ export class Group extends DurableObject {
 			CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, person TEXT, kind TEXT, push TEXT, state TEXT);
 			CREATE TABLE IF NOT EXISTS played (person TEXT, game TEXT, system TEXT, start INTEGER, end INTEGER);
 			CREATE TABLE IF NOT EXISTS art (id TEXT PRIMARY KEY, game TEXT, kind TEXT, type TEXT, data BLOB, UNIQUE (game, kind));
-			CREATE TABLE IF NOT EXISTS codes (code TEXT PRIMARY KEY, person TEXT, until INTEGER);`);
+			CREATE TABLE IF NOT EXISTS codes (code TEXT PRIMARY KEY, person TEXT, until INTEGER);
+			CREATE TABLE IF NOT EXISTS requests (token TEXT PRIMARY KEY, id TEXT, name TEXT, label TEXT, at INTEGER);`);
+		if (!ctx.storage.kv.get("approval")) {
+			ctx.storage.transactionSync(() => {
+				this.sql.exec(`
+					ALTER TABLE people ADD COLUMN owner INTEGER DEFAULT 0;
+					ALTER TABLE devices ADD COLUMN id TEXT;
+					ALTER TABLE devices ADD COLUMN label TEXT;
+					ALTER TABLE devices ADD COLUMN since INTEGER;`);
+				for (const { token } of this.all("SELECT token FROM devices")) this.sql.exec("UPDATE devices SET id = ? WHERE token = ?", random(8), token);
+				ctx.storage.kv.put("approval", true);
+			});
+		}
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 	}
 
@@ -75,7 +110,8 @@ export class Group extends DurableObject {
 		if (request.method === "GET" && path.startsWith("art/")) return this.picture(path.slice(4));
 		if (request.method !== "POST") return json({ error: "Méthode inconnue" }, 405);
 		const token = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
-		const [device] = this.all("SELECT * FROM devices WHERE token = ?", token);
+		const [device] = this.all("SELECT devices.*, owner FROM devices JOIN people ON people.id = person WHERE token = ?", token);
+		const admin = !!this.env.ADMIN && token === this.env.ADMIN;
 		if (path === "art" && device && device.kind !== "app") return this.hang(device, url.searchParams.get("kind"), request);
 		let body;
 		try {
@@ -83,16 +119,24 @@ export class Group extends DurableObject {
 		} catch {
 			return json({ error: "Message illisible" }, 400);
 		}
-		if (path === "people" || path === "join") {
+		if (path === "knock" || path === "join") {
 			if (!this.env.KEY || body?.key !== this.env.KEY) return json({ error: "Ce lien n'est plus bon" }, 403);
-			return path === "join" ? this.join(body) : json({
-				people: this.all("SELECT id, name FROM people WHERE NOT console ORDER BY name"),
-				covers: this.all(`SELECT art.id FROM art JOIN played ON played.game = art.game WHERE kind = 'cover'
-					GROUP BY art.id ORDER BY MAX(end) DESC LIMIT 3`).map(({ id }) => id),
-			});
+			return path === "join" ? this.ask(body, request) : json({});
+		}
+		if (["people", "owner", "console"].includes(path)) {
+			if (!admin) return json({ error: "Réservé à deploy.sh" }, 403);
+			return path === "people" ? this.everyone() : path === "owner" ? this.own(body) : this.addConsole(body);
+		}
+		if (["accept", "refuse", "remove"].includes(path)) {
+			if (!admin && !(device?.kind === "app" && device.owner)) return json({ error: "Réservé à la personne qui gère le groupe" }, 403);
+			return this[path](body);
 		}
 		if (path === "pair") return this.pair(body, url.origin);
-		if (!device) return json({ error: "Appareil inconnu" }, 401);
+		if (!device) {
+			if (path !== "leave" || !this.drop("token", token)) return json({ error: "Appareil inconnu" }, 401);
+			this.tell();
+			return json({});
+		}
 		if (path === "leave") return this.leave(device);
 		if (path === "presence") return device.kind === "app" ? json({ error: "Pas pour l'appli" }, 403) : this.presence(device, body);
 		if (device.kind !== "app") return json({ error: "Réservé à l'appli" }, 403);
@@ -102,27 +146,106 @@ export class Group extends DurableObject {
 		return json({ error: "Adresse inconnue" }, 404);
 	}
 
-	join({ id, name, console }) {
-		let [person] = id ? this.all("SELECT * FROM people WHERE id = ? AND NOT console", id) : [];
+	/* The door: a request holds a token that is in no other table, so it opens nothing */
+
+	async ask({ name }, request) {
 		name = clean(name, 24);
-		if (!person && !name) return json({ error: "Il manque un prénom" }, 400);
-		person ??= this.all("SELECT * FROM people WHERE name = ? COLLATE NOCASE AND console = ?", name, console ? 1 : 0)[0];
-		if (!person) {
-			person = { id: random(8) };
-			this.sql.exec("INSERT INTO people (id, name, console, seen) VALUES (?, ?, ?, ?)", person.id, name, console ? 1 : 0, Date.now());
-		}
+		if (!name) return json({ error: "Il manque un prénom" }, 400);
+		this.sql.exec("DELETE FROM requests WHERE at < ?", Date.now() - 7 * 86400e3);
+		if (this.all("SELECT 1 FROM requests").length >= WAITING) return json({ error: "Trop de demandes attendent déjà. Réessaie plus tard." }, 429);
+		const wanted = { token: random(24), id: random(8), name, label: label(request) };
+		this.sql.exec("INSERT INTO requests (token, id, name, label, at) VALUES (?, ?, ?, ?, ?)", wanted.token, wanted.id, name, wanted.label, Date.now());
+		this.tell();
+		const devices = this.all("SELECT devices.* FROM devices JOIN people ON people.id = person WHERE owner AND push IS NOT NULL");
+		await Promise.all(devices.map((d) => this.push(d, {
+			title: `${name} veut entrer`, body: `Appareil : ${wanted.label}. Touche ici pour accepter ou refuser.`, tag: "door",
+		})));
+		return json({ token: wanted.token });
+	}
+
+	drop(column, value) {
+		return this.all(`DELETE FROM requests WHERE ${column} = ? RETURNING *`, value)[0];
+	}
+
+	accept({ id }) {
+		const wanted = this.drop("id", clean(id, 16) ?? "");
+		if (!wanted) return json({ error: "Cette demande n'existe plus" }, 404);
+		this.add(wanted.token, "app", this.person(wanted.name, 0), wanted.label);
+		this.tell();
+		return json({});
+	}
+
+	refuse({ id }) {
+		const wanted = this.drop("id", clean(id, 16) ?? "");
+		if (!wanted) return json({ error: "Cette demande n'existe plus" }, 404);
+		this.hangUp(wanted.token, 4003, "Refusé");
+		this.tell();
+		return json({});
+	}
+
+	remove({ id }) {
+		const [device] = this.all("SELECT * FROM devices WHERE id = ?", clean(id, 16) ?? "");
+		return device ? this.leave(device) : json({ error: "Cet appareil n'est plus là" }, 404);
+	}
+
+	person(name, console) {
+		const [known] = this.all("SELECT id FROM people WHERE name = ? COLLATE NOCASE AND console = ?", name, console);
+		if (known) return known.id;
+		const id = random(8);
+		this.sql.exec("INSERT INTO people (id, name, console, seen) VALUES (?, ?, ?, ?)", id, name, console, Date.now());
+		return id;
+	}
+
+	add(token, kind, person, label = null) {
+		this.sql.exec("INSERT INTO devices (token, person, kind, id, label, since) VALUES (?, ?, ?, ?, ?, ?)", token, person, kind, random(8), label, Date.now());
+	}
+
+	addConsole({ name }) {
+		name = clean(name, 24);
+		if (!name) return json({ error: "Il manque un nom" }, 400);
 		const token = random(24);
-		if (console) this.sql.exec("DELETE FROM devices WHERE person = ?", person.id);
-		this.sql.exec("INSERT INTO devices (token, person, kind) VALUES (?, ?, ?)", token, person.id, console ? "console" : "app");
+		const person = this.person(name, 1);
+		this.sql.exec("DELETE FROM devices WHERE person = ?", person);
+		this.add(token, "console", person);
 		this.tell();
 		return json({ token });
 	}
 
-	leave({ token, person }) {
+	own({ id }) {
+		id = clean(id, 16) ?? "";
+		if (!this.all("SELECT 1 FROM people WHERE id = ? AND NOT console", id).length) return json({ error: "Personne inconnue" }, 404);
+		this.sql.exec("UPDATE people SET owner = (id = ?)", id);
+		this.tell();
+		return json({});
+	}
+
+	everyone() {
+		return json({ people: this.all("SELECT id, name, console, owner, seen FROM people"), devices: this.devices(""), requests: this.requests() });
+	}
+
+	devices(token) {
+		return this.all(`SELECT devices.id, person, name, kind, label, since, push IS NOT NULL AS push, token = ? AS mine
+			FROM devices JOIN people ON people.id = person ORDER BY name COLLATE NOCASE, since`, token);
+	}
+
+	requests() {
+		return this.all(`SELECT requests.id, requests.name, label, at, people.id AS person
+			FROM requests LEFT JOIN people ON people.name = requests.name COLLATE NOCASE AND NOT console ORDER BY at`);
+	}
+
+	// Said before it is done: the close itself may take 15 s to reach the page
+	hangUp(token, code, reason) {
 		for (const socket of this.ctx.getWebSockets()) {
-			if (socket.deserializeAttachment().token === token) socket.close(4001, "Parti");
+			if (socket.deserializeAttachment().token !== token || socket.readyState !== WebSocket.OPEN) continue;
+			socket.send(JSON.stringify({ gone: code }));
+			socket.close(code, reason);
 		}
+	}
+
+	leave({ token, person }) {
+		this.hangUp(token, 4001, "Parti");
 		this.sql.exec("DELETE FROM devices WHERE token = ?", token);
+		this.sql.exec("DELETE FROM codes WHERE person = ?", person);
 		if (!this.all("SELECT 1 FROM devices WHERE person = ?", person).length) {
 			this.sql.exec("DELETE FROM people WHERE id = ?", person);
 			this.sql.exec("DELETE FROM played WHERE person = ?", person);
@@ -146,7 +269,7 @@ export class Group extends DurableObject {
 		const token = random(24);
 		// An install that stopped halfway never said a thing: the next one takes its place
 		this.sql.exec("DELETE FROM devices WHERE person = ? AND kind = 'pc' AND state IS NULL", found.person);
-		this.sql.exec("INSERT INTO devices (token, person, kind) VALUES (?, ?, 'pc')", token, found.person);
+		this.add(token, "pc", found.person, "PC Windows");
 		this.tell();
 		return json({ token, app: `${origin}/g/${this.env.KEY}` });
 	}
@@ -276,27 +399,31 @@ export class Group extends DurableObject {
 	}
 
 	async live(request) {
-		const [name, token] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(/, */);
-		const [device] = this.all("SELECT * FROM devices WHERE token = ? AND kind = 'app'", token ?? "");
 		if (request.headers.get("Upgrade") !== "websocket") return json({ error: "WebSocket attendu" }, 426);
+		await this.keys();
+		const [name, token = ""] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(/, */);
+		const [device] = this.all("SELECT * FROM devices WHERE token = ? AND kind = 'app'", token);
+		const [wanted] = this.all("SELECT * FROM requests WHERE token = ?", token);
 		const [theirs, ours] = Object.values(new WebSocketPair());
 		const headers = { "Sec-WebSocket-Protocol": name };
-		if (!device) {
+		if (!device && !wanted) {
 			// A refused upgrade looks like a network cut to a browser: accepted, then closed with a reason
 			ours.accept();
 			ours.close(4001, "Appareil inconnu");
 			return new Response(null, { status: 101, webSocket: theirs, headers });
 		}
-		await this.keys();
 		this.ctx.acceptWebSocket(ours);
-		ours.serializeAttachment({ person: device.person, token: device.token });
-		this.tell();
+		ours.serializeAttachment({ token });
+		if (wanted) ours.send(JSON.stringify({ waiting: wanted.name }));
+		else {
+			this.sql.exec("UPDATE devices SET label = ? WHERE token = ?", label(request), token);
+			this.tell();
+		}
 		return new Response(null, { status: 101, webSocket: theirs, headers });
 	}
 
 	webSocketClose(socket) {
-		const { person } = socket.deserializeAttachment();
-		this.sql.exec("UPDATE people SET seen = ? WHERE id = ?", Date.now(), person);
+		this.sql.exec("UPDATE people SET seen = ? WHERE id = (SELECT person FROM devices WHERE token = ?)", Date.now(), socket.deserializeAttachment().token);
 		this.tell(socket);
 	}
 
@@ -304,12 +431,15 @@ export class Group extends DurableObject {
 		this.webSocketClose(socket);
 	}
 
-	// Everything, to every open app: a family is a handful of rows
+	// Everything, to every open app: a family is a handful of rows. Who may read is looked up each time, never kept
 	tell(leaving) {
-		const sockets = this.ctx.getWebSockets().filter((s) => s !== leaving && s.readyState === WebSocket.OPEN);
-		if (!sockets.length) return;
+		const lines = this.ctx.getWebSockets().filter((s) => s !== leaving && s.readyState === WebSocket.OPEN).map((socket) => ({
+			socket, ...this.all(`SELECT token, person, push IS NOT NULL AS push, muted, owner FROM devices JOIN people ON people.id = person
+				WHERE token = ? AND kind = 'app'`, socket.deserializeAttachment().token)[0],
+		})).filter((line) => line.person);
+		if (!lines.length) return;
 		const now = Date.now();
-		const here = new Set(sockets.map((s) => s.deserializeAttachment().person));
+		const here = new Set(lines.map((line) => line.person));
 		const devices = this.all("SELECT person, kind, state FROM devices WHERE state IS NOT NULL");
 		const people = this.all("SELECT * FROM people ORDER BY console DESC, name COLLATE NOCASE").map((p) => {
 			const states = devices.filter((d) => d.person === p.id).map((d) => JSON.parse(d.state));
@@ -324,12 +454,13 @@ export class Group extends DurableObject {
 			FROM played JOIN people ON people.id = played.person GROUP BY game ORDER BY 5 DESC LIMIT 16`)
 			.map((r) => ({ ...r, ...this.art(r.game) }));
 		const vapid = this.ctx.storage.kv.get("keys").public;
-		for (const socket of sockets) {
-			const { person, token } = socket.deserializeAttachment();
-			const [{ muted }] = this.all("SELECT muted FROM people WHERE id = ?", person);
-			const [{ push }] = this.all("SELECT push IS NOT NULL AS push FROM devices WHERE token = ?", token);
+		const boss = this.all("SELECT id FROM people WHERE owner")[0]?.id;
+		for (const { socket, token, person, push, muted, owner } of lines) {
 			const pc = this.all("SELECT 1 FROM devices WHERE person = ? AND kind = 'pc'", person).length > 0;
-			socket.send(JSON.stringify({ now, me: person, people, recent, muted: JSON.parse(muted), push: !!push, pc, vapid }));
+			socket.send(JSON.stringify({
+				now, me: person, owner: boss, people, recent, muted: JSON.parse(muted), push: !!push, pc, vapid,
+				...(owner && { requests: this.requests(), devices: this.devices(token) }),
+			}));
 		}
 	}
 }

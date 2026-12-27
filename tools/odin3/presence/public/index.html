@@ -11,15 +11,10 @@
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
-<script>
-// The link itself is the way in: the installed app has to open with it, so the manifest carries it
-const key = location.pathname.split("/")[2] ?? "";
-document.head.append(Object.assign(document.createElement("link"), { rel: "manifest", href: `/g/${key}/manifest.json` }));
-</script>
 </head>
 <body>
 <main id="join" hidden>
-  <div id="covers"></div>
+  <img src="/icon.svg" alt="">
   <h1>Qui joue ?</h1>
   <section id="ios" hidden>
     <p>Sur iPhone, installe d'abord l'appli, sinon Apple bloque les notifications.</p>
@@ -31,20 +26,23 @@ document.head.append(Object.assign(document.createElement("link"), { rel: "manif
     <button id="skip" class="plain">Continuer sans notifications</button>
   </section>
   <form id="who" hidden>
-    <div id="known" hidden>
-      <p>Tu es déjà là ?</p>
-      <div id="names"></div>
-    </div>
     <label for="name">Ton prénom</label>
     <input id="name" maxlength="24" autocomplete="given-name" required>
-    <button class="main">Entrer</button>
+    <p class="hint">Déjà dans le groupe sur un autre appareil ? Mets le même prénom.</p>
+    <button class="main">Demander à entrer</button>
   </form>
+  <section id="waiting" hidden>
+    <h2>Demande envoyée</h2>
+    <p>Dès qu'elle est acceptée, cette page s'ouvre toute seule. Tu peux la fermer et revenir plus tard.</p>
+    <button id="cancel" class="plain">Annuler ma demande</button>
+  </section>
   <p id="problem" role="alert"></p>
 </main>
 
 <main id="app" hidden>
   <p id="offline" role="status" hidden>Connexion perdue, nouvel essai…</p>
   <div id="stage" aria-live="polite"></div>
+  <ul id="requests" aria-live="polite"></ul>
   <div class="page">
     <div class="column">
     <ul id="people"></ul>
@@ -58,8 +56,13 @@ document.head.append(Object.assign(document.createElement("link"), { rel: "manif
     <section id="add">
       <h2>Ajouter quelqu'un, ou un PC</h2>
       <p class="hint">C'est le même lien pour tout le monde. Ouvre-le sur un PC Windows et touche « Ajouter ce PC » : les jeux lancés dessus s'afficheront ici.</p>
+      <p id="door" class="hint"></p>
       <button id="share" class="quiet">Partager le lien</button>
     </section>
+    <details id="devices" hidden>
+      <summary>Appareils acceptés</summary>
+      <ul></ul>
+    </details>
     <button id="leave" class="plain"></button>
     </div>
   </div>

@@ -3,6 +3,8 @@
 import assert from "node:assert";
 import crypto from "node:crypto";
 
+// A name of its own each time: the server keeps the pictures of the games it knows
+const GAME = `Jeu d'essai ${Date.now()}`;
 const [origin, key, full] = process.argv.slice(2);
 const b64 = (b) => Buffer.from(b).toString("base64url");
 const started = Date.now();
@@ -13,6 +15,19 @@ async function api(path, body, token) {
 	if (!answer.ok) throw new Error(`${path}: ${answer.status} ${data.error}`);
 	return data;
 }
+async function until(condition) {
+	for (let i = 0; !condition(); i++) {
+		assert(i < 50, `never: ${condition}`);
+		await new Promise((r) => setTimeout(r, 100));
+	}
+}
+// Nobody made for the test stays in the group, even when it fails
+const tokens = [];
+process.on("uncaughtException", async (error) => {
+	console.error(error);
+	for (const t of tokens) await api("leave", {}, t).catch(() => {});
+	process.exit(1);
+});
 const ecdh = crypto.createECDH("prime256v1");
 ecdh.generateKeys();
 const auth = crypto.randomBytes(16);
@@ -50,6 +65,7 @@ mozilla.onmessage = ({ data }) => {
 
 await assert.rejects(api("join", { key: "wrong", name: "X" }), /403/);
 const { token } = await api("join", { key, name: "Essai" });
+tokens.push(token);
 const states = [];
 let vapid;
 const live = new WebSocket(`${origin.replace("http", "ws")}/api/live`, ["quijoue", token]);
@@ -65,25 +81,41 @@ await api("push", { endpoint, keys: { p256dh: b64(ecdh.getPublicKey()), auth: b6
 assert.equal((await heard()).title, "C'est activé");
 
 const console_ = (await api("join", { key, name: "Console d'essai", console: true })).token;
+tokens.push(console_);
+const [dot, big] = [Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"), Buffer.alloc(2e6)];
+const hang = (body, token) => fetch(`${origin}/api/art?kind=cover`, { method: "POST", body, headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/png" } });
 const game = (name) => api("presence", { game: name, system: "Nintendo Switch" }, console_);
-await game("Jeu d'essai");
+assert.equal((await game(GAME)).art, true);
+assert.deepEqual([(await hang(dot, token)).ok, (await hang(big, console_)).status, (await hang(dot, console_)).ok], [false, 413, true]);
+assert.equal((await game(GAME)).art, false);
 await new Promise((r) => setTimeout(r, 300));
-assert.equal(states.at(-1).people.find((p) => p.name === "Console d'essai").game, "Jeu d'essai");
+const playing = states.at(-1).people.find((p) => p.name === "Console d'essai");
+assert.equal(playing.game, GAME);
+const picture = await fetch(`${origin}/api/art/${playing.cover}`);
+assert.deepEqual([picture.headers.get("Content-Type"), Buffer.from(await picture.arrayBuffer())], ["image/png", dot]);
 await assert.rejects(api("presence", { game: "X" }, token), /403/);
 
 const { code } = await api("code", {}, token);
 const pair = await api("pair", { code });
+tokens.push(pair.token);
+const people = () => states.at(-1).people.map((p) => p.name);
 assert.equal(pair.app, `${origin}/g/${key}`);
 await assert.rejects(api("pair", { code }), /403/);
+await until(() => states.at(-1).pc);
 log("joined, live, notified, paired");
 
 if (full) {
-	setTimeout(() => game("Jeu d'essai"), 60e3);
+	setTimeout(() => game(GAME), 60e3);
 	const start = await heard();
-	assert.deepEqual([start.title, start.body], ["Jeu d'essai", "Ça joue sur Console d'essai"]);
+	assert.deepEqual([start.title, start.body, start.cover], [GAME, "Ça joue sur Console d'essai", playing.cover]);
 	setTimeout(() => game(null), 15e3);
 	const end = await heard();
-	assert.equal(end.title, "Fini : Jeu d'essai");
+	assert.equal(end.title, `Fini : ${GAME}`);
 	log("started and finished");
-} else await game(null);
+}
+await api("leave", {}, console_);
+await until(() => people().includes("Essai") && !people().includes("Console d'essai"));
+for (const t of [pair.token, token]) await api("leave", {}, t);
+assert(!(await api("people", { key })).people.some((p) => p.name === "Essai"));
+log("left without a trace");
 process.exit(0);

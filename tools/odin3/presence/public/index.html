@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#26356b">
-<meta name="apple-mobile-web-app-title" content="Qui joue ?">
-<title>Qui joue ?</title>
+<meta name="theme-color" content="#26304d">
+<meta name="apple-mobile-web-app-title" content="Qui joue ?">
+<title>Qui joue ?</title>
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
@@ -19,41 +19,51 @@ document.head.append(Object.assign(document.createElement("link"), { rel: "manif
 </head>
 <body>
 <main id="join" hidden>
-  <h1>Qui joue ?</h1>
+  <div id="covers"></div>
+  <h1>Qui joue ?</h1>
   <section id="ios" hidden>
     <p>Sur iPhone, installe d'abord l'appli, sinon Apple bloque les notifications.</p>
     <ol>
       <li>Touche le bouton Partager de Safari.</li>
-      <li>Choisis « Sur l'écran d'accueil ».</li>
-      <li>Ouvre « Qui joue ? » depuis ton écran d'accueil.</li>
+      <li>Choisis « Sur l'écran d'accueil ».</li>
+      <li>Ouvre « Qui joue ? » depuis ton écran d'accueil.</li>
     </ol>
     <button id="skip" class="plain">Continuer sans notifications</button>
   </section>
   <form id="who" hidden>
     <div id="known" hidden>
-      <p>Tu es déjà là ?</p>
+      <p>Tu es déjà là ?</p>
       <div id="names"></div>
     </div>
     <label for="name">Ton prénom</label>
     <input id="name" maxlength="24" autocomplete="given-name" required>
-    <button>Entrer</button>
+    <button class="main">Entrer</button>
   </form>
   <p id="problem" role="alert"></p>
 </main>
 
 <main id="app" hidden>
-  <header>
-    <h1 id="title">Qui joue ?</h1>
-    <p id="offline" role="status" hidden>Connexion perdue, nouvel essai…</p>
-  </header>
-  <div id="house" aria-live="polite"></div>
-  <section id="setup"></section>
-  <section id="earlier" hidden>
-    <h2>Plus tôt</h2>
-    <ul id="recent"></ul>
-    <p class="hint">La cloche coupe les notifications d'un jeu, pour toi seulement.</p>
-  </section>
-  <button id="leave" class="plain"></button>
+  <p id="offline" role="status" hidden>Connexion perdue, nouvel essai…</p>
+  <div id="stage" aria-live="polite"></div>
+  <div class="page">
+    <div class="column">
+    <ul id="people"></ul>
+    <section id="earlier" hidden>
+      <h2>Déjà joué</h2>
+      <ul id="recent" class="shelf"></ul>
+    </section>
+    </div>
+    <div class="column">
+    <section id="setup"></section>
+    <section id="add">
+      <h2>Ajouter quelqu'un, ou un PC</h2>
+      <p class="hint">C'est le même lien pour tout le monde. Ouvre-le sur un PC Windows et touche « Ajouter ce PC » : les jeux lancés dessus s'afficheront ici.</p>
+      <button id="share" class="quiet">Partager le lien</button>
+    </section>
+    <button id="leave" class="plain"></button>
+    </div>
+  </div>
+  <dialog id="sheet"></dialog>
 </main>
 <script src="/app.js" type="module"></script>
 </body>

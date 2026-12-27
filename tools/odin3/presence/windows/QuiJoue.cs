@@ -8,6 +8,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -57,9 +58,24 @@ static class Games {
         using (var k = Registry.CurrentUser.OpenSubKey(key)) return k == null ? null : k.GetValue(value);
     }
 
-    static string Steam() {
+    public static int SteamId() {
         int id = Convert.ToInt32(Read(@"Software\Valve\Steam", "RunningAppID") ?? 0);
-        if (id == 0 || Tools.Contains(id)) return null;
+        return Tools.Contains(id) ? 0 : id;
+    }
+
+    // Steam keeps the pictures of its library here, in one more folder for some games: kind is cover or scene
+    public static string Picture(int id, string kind) {
+        var steam = Read(@"Software\Valve\Steam", "SteamPath") as string;
+        if (id == 0 || steam == null) return null;
+        var folder = Path.Combine(steam, @"appcache\librarycache\" + id);
+        if (!Directory.Exists(folder)) return null;
+        return Directory.GetFiles(folder, (kind == "cover" ? "library_600x900" : "library_hero") + "*.jpg", SearchOption.AllDirectories)
+            .FirstOrDefault(f => !f.Contains("_blur") && new FileInfo(f).Length < 1900000);
+    }
+
+    static string Steam() {
+        int id = SteamId();
+        if (id == 0) return null;
         var name = Read(@"Software\Valve\Steam\Apps\" + id, "Name") as string;
         if (!string.IsNullOrEmpty(name)) return name;
         var steam = Read(@"Software\Valve\Steam", "SteamPath") as string;
@@ -162,22 +178,29 @@ class QuiJoue : ApplicationContext {
     readonly MenuItem hide = new MenuItem("Me cacher");
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 10000 };
     readonly string token, app;
-    string told = "";
+    string told = "", hung;
     DateTime sent = DateTime.MinValue;
     bool sending;
 
     static Dictionary<string, object> Post(string path, object body, string token) {
+        return Send(path, "application/json", Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(body)), token);
+    }
+
+    static Dictionary<string, object> Send(string path, string type, byte[] bytes, string token) {
         var request = (HttpWebRequest)WebRequest.Create(Origin + "/api/" + path);
         request.Method = "POST";
-        request.ContentType = "application/json";
-        request.Timeout = 15000;
+        request.ContentType = type;
+        request.Timeout = 30000;
+        // Behind some VPNs IPv6 leads nowhere, and .NET would wait for it before it tries IPv4
+        request.ServicePoint.BindIPEndPointDelegate = (point, remote, retries) => {
+            if (remote.AddressFamily == AddressFamily.InterNetworkV6) throw new SocketException((int)SocketError.NetworkUnreachable);
+            return null;
+        };
         if (token != null) request.Headers["Authorization"] = "Bearer " + token;
-        var json = new JavaScriptSerializer();
-        var bytes = Encoding.UTF8.GetBytes(json.Serialize(body));
         using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
         using (var response = request.GetResponse())
         using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-            return json.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+            return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
     }
 
     static void Say(string text, MessageBoxIcon kind) {
@@ -218,9 +241,15 @@ class QuiJoue : ApplicationContext {
         sending = true;
         ThreadPool.QueueUserWorkItem(delegate {
             try {
-                Post("presence", new { game = game, system = "PC" }, token);
+                var answer = Post("presence", new { game = game, system = "PC" }, token);
                 told = game;
                 sent = DateTime.UtcNow;
+                if (game == hung || !true.Equals(answer["art"])) return;
+                hung = game;
+                foreach (var kind in new[] { "cover", "scene" }) {
+                    var picture = Games.Picture(Games.SteamId(), kind);
+                    if (picture != null) Send("art?kind=" + kind, "image/jpeg", File.ReadAllBytes(picture), token);
+                }
             } catch (WebException) {
                 // No network: tried again in 10 s
             } finally {
@@ -232,6 +261,11 @@ class QuiJoue : ApplicationContext {
     void Remove() {
         using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true)) run.DeleteValue("QuiJoue", false);
         File.Delete(Pairing);
+        try {
+            Post("leave", new { }, token);
+        } catch (WebException) {
+            // Offline: this PC only stays in the list, as away
+        }
         icon.Visible = false;
         Say("« Qui joue ? » ne démarre plus avec ce PC.", MessageBoxIcon.Information);
         ExitThread();

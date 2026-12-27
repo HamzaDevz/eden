@@ -1,83 +1,139 @@
-/* A house at night: one window each, lit while its owner plays */
+/* The game being played fills the screen, and the app takes its colours from it (--hue and --tint, app.js) */
+@property --hue { syntax: "<number>"; inherits: true; initial-value: 268; }
+@property --tint { syntax: "<number>"; inherits: true; initial-value: 1; }
 :root {
-  --night: #26356b;
-  --wall: #344786;
-  --shut: #2b3b76;
-  --lamp: #ffd873;
-  --ink: #2a2350;
-  --text: #f3f1ff;
-  --soft: #b9c3ec;
+  --bg: oklch(25% calc(.055 * var(--tint)) var(--hue));
+  --panel: oklch(34% calc(.065 * var(--tint)) var(--hue));
+  --soft: oklch(82% calc(.045 * var(--tint)) var(--hue));
+  --text: oklch(97.5% .008 var(--hue));
+  --pop: oklch(88% calc(.11 * var(--tint)) var(--hue));
+  --ink: oklch(23% calc(.06 * var(--tint)) var(--hue));
+  --side: max(1.25rem, calc(50vw - 34rem));
   color-scheme: dark;
-  font: 17px/1.4 ui-rounded, "SF Pro Rounded", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  font: 17px/1.4 system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
+  background: var(--bg); color: var(--text);
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-html { background: var(--night); color: var(--text); }
-body {
-  max-width: 34rem; min-height: 100dvh; margin: 0 auto;
-  padding: calc(1.5rem + env(safe-area-inset-top)) 1.25rem calc(2rem + env(safe-area-inset-bottom));
-}
-h1 { font-size: 2.1rem; line-height: 1.1; font-weight: 800; letter-spacing: -.02em; }
-h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: .5rem; }
-button, input { font: inherit; }
-button {
-  cursor: pointer; border: 0; border-radius: .7rem; padding: .75rem 1.1rem;
-  background: var(--lamp); color: var(--ink); font-weight: 700;
-}
+body { min-height: 100dvh; padding-bottom: calc(2rem + env(safe-area-inset-bottom)); }
+h1, h2 { font-weight: 800; letter-spacing: -.03em; line-height: 1.04; text-wrap: balance; }
+h2 { font-size: 1.45rem; }
+ul { list-style: none; padding: 0; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; padding: 0; background: none; text-align: inherit; }
+button.main, button.quiet { border-radius: 2rem; padding: .8rem 1.35rem; font-weight: 700; text-align: center; }
+button.main { background: var(--pop); color: var(--ink); }
+button.quiet { background: var(--panel); }
+button.plain { color: var(--soft); padding: .6rem 0; text-decoration: underline; text-underline-offset: .2em; }
 button:disabled { opacity: .6; cursor: default; }
-button.plain { background: none; color: var(--soft); font-weight: 500; padding: .6rem 0; text-decoration: underline; text-underline-offset: .2em; }
-:focus-visible { outline: 3px solid var(--lamp); outline-offset: 3px; }
-.hint, #offline { color: var(--soft); font-size: .92rem; }
+button:active { transform: scale(.98); }
+:focus-visible { outline: 3px solid var(--pop); outline-offset: 3px; }
+.hint { color: var(--soft); font-size: .94rem; max-width: 36rem; }
 
-#join { display: grid; gap: 1.25rem; }
-#join ol { padding-left: 1.3rem; margin: .8rem 0; display: grid; gap: .4rem; }
-#who { display: grid; gap: .6rem; }
-#names { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 1rem; }
-#names button { background: var(--wall); color: var(--text); }
-input {
-  width: 100%; padding: .75rem .9rem; border-radius: .7rem; border: 2px solid var(--soft);
-  background: var(--shut); color: var(--text); font-size: 1.1rem;
+/* Game boxes keep their own shape: a DS case is square, an N64 one lies down */
+.box {
+  display: block; height: var(--tall); max-width: calc(var(--tall) * 1.42); border-radius: .3rem; overflow: hidden; flex: none;
+  box-shadow: 0 .1rem .2rem rgb(0 0 0 / .3), 0 .7rem 1.6rem rgb(0 0 0 / .35);
 }
-#problem { color: #ffb4a8; }
+.box img { display: block; height: 100%; max-width: 100%; object-fit: cover; }
+.box.bare { display: grid; align-content: start; width: calc(var(--tall) * .7); padding: .6rem; background: oklch(52% .13 var(--own)); }
+.box.bare span { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 800; font-size: .95rem; line-height: 1.12; letter-spacing: -.02em; }
 
-#house { display: grid; grid-template-columns: repeat(6, 1fr); gap: .75rem; margin: 1.5rem 0 1.75rem; }
-.window {
-  grid-column: span 2; min-height: 6.2rem; padding: .7rem .75rem; border-radius: .5rem;
-  background: var(--shut); border: 4px solid var(--wall);
-  display: flex; flex-direction: column; justify-content: end; overflow-wrap: anywhere;
-}
-.window b { font-weight: 700; line-height: 1.2; }
-.window b::first-letter, #recent small::first-letter { text-transform: uppercase; } /* l'Odin */
-.window small { color: var(--soft); font-size: .84rem; line-height: 1.3; }
-.window.here { background: #46599f; }
-.window.here small { color: #dfe5ff; }
-.window.lit {
-  grid-column: 1 / -1; padding: 5rem 1.1rem 1rem; color: var(--ink); border-color: #fff3cf;
-  /* the frame's crossbars, then the lamp */
-  background:
-    linear-gradient(#fff3cf, #fff3cf) 50% 0 / 4px 4rem no-repeat,
-    linear-gradient(#fff3cf, #fff3cf) 0 4rem / 100% 4px no-repeat,
-    var(--lamp);
-  box-shadow: 0 0 3.5rem -.4rem rgb(255 216 115 / .55);
-}
-.window.lit b { font-size: 1.65rem; line-height: 1.12; letter-spacing: -.015em; font-weight: 800; }
-.window.lit small { color: var(--ink); font-size: 1rem; margin-top: .25rem; }
+/* Joining */
+#join { display: grid; align-content: center; gap: 1.5rem; min-height: 100dvh; max-width: 27rem; margin: 0 auto; padding: calc(2rem + env(safe-area-inset-top)) 1.25rem 2rem; }
+#join h1 { font-size: clamp(3.2rem, 17vw, 4.6rem); }
+#join ol { padding-left: 1.3rem; margin: .8rem 0 1.4rem; display: grid; gap: .5rem; }
+#covers { --tall: 9.5rem; display: flex; margin-bottom: .5rem; }
+#covers > img { width: 6.5rem; border-radius: 1.6rem; }
+#covers .box { transform: rotate(-4deg); }
+#covers .box + .box { margin-left: -1.6rem; transform: rotate(3deg) translateY(.4rem); }
+#covers .box:nth-child(3) { transform: rotate(9deg) translateY(1.3rem); }
+#who { display: grid; gap: .7rem; }
+#who label { font-weight: 700; }
+#names { display: flex; flex-wrap: wrap; gap: .5rem; margin: .7rem 0 1.4rem; }
+input { width: 100%; padding: .8rem 1.1rem; border-radius: 2rem; border: 2px solid var(--panel); background: none; font-size: 1.15rem; }
+#problem:empty { display: none; }
+#problem { background: var(--panel); border-radius: .8rem; padding: .8rem 1rem; }
 
+/* The game */
+#offline { position: fixed; z-index: 2; inset: calc(.8rem + env(safe-area-inset-top)) auto auto 50%; translate: -50%; white-space: nowrap; background: var(--ink); border-radius: 2rem; padding: .5rem 1.1rem; font-size: .94rem; }
+#stage { display: grid; }
+.game { position: relative; isolation: isolate; overflow: hidden; display: grid; align-items: end; min-height: min(58svh, 40rem); }
+#stage:has(.game + .game) .game { min-height: min(46svh, 34rem); }
+.scene {
+  position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: var(--focus, 50%) 30%;
+  mask-image: linear-gradient(#000 35%, rgb(0 0 0 / .5) 65%, transparent 97%);
+}
+.scene.far { filter: blur(1.6rem) saturate(1.25); scale: 1.15; }
+.what { --tall: clamp(8.5rem, 25svh, 14rem); display: flex; align-items: end; gap: 1.15rem; padding: 7rem var(--side) 1.6rem; }
+.what > div { text-shadow: 0 0 1.2rem var(--bg), 0 0 .3rem oklch(from var(--bg) l c h / .6); }
+.what h1 { font-size: clamp(2rem, 9vw, 4.2rem); overflow-wrap: anywhere; hyphens: manual; }
+.what h1.long { font-size: clamp(1.55rem, 6.4vw, 3.3rem); }
+.what p { margin-top: .55rem; font-size: 1.1rem; font-weight: 500; }
+.game.over { min-height: min(44svh, 30rem); }
+.over .scene { filter: grayscale(.8) brightness(.6); }
+.over .scene.far { filter: blur(1.6rem) grayscale(.6) brightness(.6); }
+.over .what { --tall: 7rem; }
+/* No picture: its colour alone, and no empty screen when nobody plays */
+.game.bare.over { min-height: 0; }
+.game.bare.playing { min-height: 44svh; background: linear-gradient(oklch(50% .13 var(--own)), var(--bg)); }
+.game.bare .what { padding-top: calc(3.5rem + env(safe-area-inset-top)); }
+
+.page { display: flex; flex-direction: column; gap: 2.4rem; padding: .8rem var(--side) 0; }
+.column { display: contents; }
+#earlier, #add, #leave { order: 1; }
+#leave { align-self: start; justify-self: start; }
+
+/* People are round, consoles are not */
+#people { display: flex; flex-wrap: wrap; gap: 1.1rem .45rem; margin-left: -.45rem; }
+#people li { width: 4.8rem; text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
+#people b { display: block; margin-top: .55rem; font-weight: 700; }
+#people b::first-letter, .shelf small::first-letter { text-transform: uppercase; } /* l'Odin */
+#people small { color: var(--soft); font-size: .84rem; }
+.face {
+  display: grid; place-items: center; width: 3.9rem; height: 3.9rem; margin: 0 auto; border-radius: 50%;
+  background: oklch(80% .115 var(--own)); color: oklch(27% .07 var(--own)); font-size: 1.7rem; font-weight: 800;
+}
+.face.console { border-radius: 1.1rem; }
+.face svg { width: 2.5rem; }
+.away .face { background: var(--panel); color: var(--soft); }
+.here .face { box-shadow: 0 0 0 .2rem var(--bg), 0 0 0 .4rem var(--pop); }
+
+/* Already played */
+.shelf { --tall: 9.5rem; display: flex; align-items: end; gap: 1.1rem; margin: 1rem calc(-1 * var(--side)) 0; padding: .4rem var(--side) 1rem; overflow-x: auto; scrollbar-width: none; scroll-padding: var(--side); scroll-snap-type: x proximity; }
+.shelf li { scroll-snap-align: start; flex: none; width: min-content; }
+.shelf p { height: 4.1rem; margin-top: .7rem; min-width: 6.6rem; line-height: 1.22; font-size: .94rem; }
+.shelf p b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; }
+.shelf p small { color: var(--soft); font-size: .84rem; display: block; margin-top: .15rem; }
+
+/* One game's sheet */
+dialog { margin: auto auto 0; width: 100%; max-width: 32rem; border: 0; padding: 1.5rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom)); border-radius: 1.4rem 1.4rem 0 0; background: var(--panel); color: inherit; }
+dialog::backdrop { background: rgb(0 0 0 / .55); }
+dialog > div { --tall: 9rem; display: flex; gap: 1.1rem; align-items: end; margin-bottom: 1.4rem; }
+dialog p { margin-top: .5rem; }
+dialog button.main, dialog button.quiet { width: 100%; }
+dialog button.quiet { margin-top: .6rem; }
+
+#setup, #add { display: grid; gap: 1.4rem; }
 #setup:empty { display: none; }
-#setup { display: grid; gap: 1.1rem; margin-bottom: 2rem; }
-#setup > div { display: grid; gap: .55rem; justify-items: start; }
+#setup > div, #add { justify-items: start; }
+#setup > div { display: grid; gap: .8rem; font-weight: 500; font-size: 1.1rem; }
+#setup .hint:empty { display: none; }
+#add { gap: .8rem; }
 
-#recent { list-style: none; padding: 0; }
-#recent li { display: flex; align-items: center; gap: .75rem; padding: .35rem 0; }
-#recent span { flex: 1; }
-#recent small { display: block; color: var(--soft); font-size: .88rem; }
-.bell { background: none; color: var(--lamp); padding: .6rem; line-height: 0; }
-.bell[aria-pressed="true"] { color: var(--soft); }
-.bell svg { width: 1.4rem; height: 1.4rem; }
-#earlier { margin-bottom: 1.5rem; }
-
-@media (max-width: 26rem) { .window { grid-column: span 3; } }
+@media (min-width: 48rem) {
+  #stage:has(.game + .game) { grid-auto-flow: column; grid-auto-columns: 1fr; }
+  #stage:has(.game + .game) .what { padding-inline: 2rem; }
+  .page { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 3.5rem; padding-top: 1.4rem; }
+  .column { display: flex; flex-direction: column; gap: 2.4rem; }
+  .shelf { margin-inline: -1rem 0; padding-inline: 1rem 0; scroll-padding: 1rem; }
+  dialog { margin: auto; border-radius: 1.4rem; padding: 1.6rem; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .window.lit.new { animation: light .9s steps(1); }
-  @keyframes light { 0%, 22%, 34% { filter: brightness(.45); } 12%, 28%, 100% { filter: none; } }
+  :root { transition: --hue 1.2s, --tint 1.2s; }
+  /* Alive while it is played, still once it is over */
+  .playing .scene { animation: drift 45s ease-in-out infinite alternate; }
+  @keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.14) translateY(-1.5%); } }
+  dialog[open] { animation: rise .25s ease-out; }
+  @keyframes rise { from { transform: translateY(3rem); opacity: 0; } }
 }

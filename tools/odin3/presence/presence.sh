@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Tells "Qui joue ?" which game is in front, every minute and at each change. Run as root by boot.sh;
 # presence.conf holds the server's address, presence.header this console's token (see deploy.sh).
-# ES-DE's log gives the name of what it started, whatever the emulator.
+# ES-DE's log gives the name of what it started, whatever the emulator, and its media the pictures.
 # "presence.sh install" takes the files deploy.sh pushed and starts this again, boot.sh for the next
 # boot only: restarting it would cut the pads.
 D=${D:-/data/adb/odin3}
@@ -14,7 +14,7 @@ if [ "$1" = install ]; then
     setsid sh $D/presence.sh < /dev/null > /dev/null 2>&1 &
     exit
 fi
-LOGS=/storage/FBDD-1F17/ES-DE/logs
+ESDE=${ESDE:-/storage/FBDD-1F17/ES-DE}
 IDLE=1200000 # a game left running with nobody at the pads for 20 min
 . $D/presence.conf || exit
 old=$(cat $L/presence.pid 2>/dev/null)
@@ -34,30 +34,75 @@ in_front() {
     echo "${app%%/*}"
 }
 
-# {"game": ..., "system": ...} for the last game ES-DE started with this app
+# The last game ES-DE started with this app: {"game": ..., "system": ...}, then its folder and its name
 started_with() {
-    cat $LOGS/es_log.txt.bak $LOGS/es_log.txt 2>/dev/null | awk -v app="$1" '
+    cat $ESDE/logs/es_log.txt.bak $ESDE/logs/es_log.txt 2>/dev/null | awk -v app="$1" '
         function quoted(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
         /Launching game "/ {
             sub(/\r$/, ""); sub(/.*Launching game "/, ""); at = index($0, "\" from system \"")
-            game = substr($0, 1, at - 1); system_ = substr($0, at + 15)
+            game = substr($0, 1, at - 1); system_ = folder = substr($0, at + 15)
+            sub(/\)"\.*$/, "", folder); sub(/.*\(/, "", folder)
             sub(/ \([^(]*\)"\.*$/, "", system_); sub(/"\.*$/, "", system_)
         }
-        /  Package: / { sub(/\r$/, ""); if ($NF == app) found = "{\"game\":" quoted(game) ",\"system\":" quoted(system_) "}" }
+        /  Package: / { sub(/\r$/, ""); if ($NF == app) found = "{\"game\":" quoted(game) ",\"system\":" quoted(system_) "}\n" folder "\n" game }
         END { print found }'
 }
 
+# ES-DE names a game's pictures after its file, which the gamelist gives: rom <folder> <name>
+rom() {
+    GAME=$2 awk '
+        function plain(s) {
+            sub(/^[^>]*>/, "", s); sub(/<\/.*/, "", s)
+            gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s); gsub(/&quot;/, "\"", s); gsub(/&apos;/, "\047", s); gsub(/&amp;/, "\\&", s)
+            return s
+        }
+        /<path>/ { path = plain($0) }
+        /<name>/ && plain($0) == ENVIRON["GAME"] { sub(/^\.\//, "", path); sub(/\.[^.\/]*$/, "", path); print path; exit }
+    ' $ESDE/gamelists/$1/gamelist.xml 2>/dev/null
+}
+
+# hang <cover|scene> <folder> <file> <kinds of media, best first>: sends the first one the server can hold
+hang() {
+    kind=$1 folder=$2 file=$3
+    shift 3
+    for media in "$@"; do
+        for ext in jpg png webp jpeg; do
+            f="$ESDE/downloaded_media/$folder/$media/$file.$ext"
+            [ -f "$f" ] && [ "$(wc -c < "$f")" -lt 1900000 ] || continue
+            [ $ext = jpg ] && ext=jpeg
+            curl -fsS -m 60 -o /dev/null -H @$D/presence.header -H "Content-Type: image/$ext" \
+                --data-binary "@$f" "$URL/api/art?kind=$kind" 2>> $L/presence.err
+            return
+        done
+    done
+}
+
+NL='
+'
 last=none
+hung=
 sent=0
 while :; do
     app=$(in_front)
-    body=
-    [ -n "$app" ] && body=$(started_with "$app")
+    found=
+    [ -n "$app" ] && found=$(started_with "$app")
+    body=${found%%$NL*}
     [ -n "$body" ] || body='{"game":null}'
     now=$(date +%s)
     if [ "$body" != "$last" ] || [ $((now - sent)) -ge 60 ]; then
-        curl -fsS -m 10 -o /dev/null -H @$D/presence.header -H 'Content-Type: application/json' \
-            --data-binary "$body" "$URL/api/presence" 2> $L/presence.err && last=$body && sent=$now
+        answer=$(curl -fsS -m 10 -H @$D/presence.header -H 'Content-Type: application/json' \
+            --data-binary "$body" "$URL/api/presence" 2> $L/presence.err) && last=$body && sent=$now
+        if [ "$body" != "$hung" ]; then
+            case "$answer" in *'"art":true'*)
+                hung=$body
+                found=${found#*$NL}
+                folder=${found%%$NL*}
+                game=${found#*$NL}
+                file=$(rom "$folder" "$game")
+                hang cover "$folder" "${file:-$game}" covers 3dboxes
+                hang scene "$folder" "${file:-$game}" fanart screenshots titlescreens
+            esac
+        fi
     fi
     sleep 10
 done

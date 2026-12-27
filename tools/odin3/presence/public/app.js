@@ -31,13 +31,13 @@ function lasted(ms) {
 	return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 }
 
-function when(time) {
+function when(time, short) {
 	const now = new Date(Date.now() + skew);
 	const day = new Date(time);
 	const hour = day.toLocaleTimeString("fr", { hour: "2-digit", minute: "2-digit" });
 	const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(day).setHours(0, 0, 0, 0)) / 86400e3);
 	if (days === 0) return `à ${hour}`;
-	if (days === 1) return `hier à ${hour}`;
+	if (days === 1) return short ? "hier" : `hier à ${hour}`;
 	return days < 7 ? day.toLocaleDateString("fr", { weekday: "long" }) : `le ${day.toLocaleDateString("fr", { day: "numeric", month: "long" })}`;
 }
 
@@ -57,8 +57,9 @@ async function enter(who) {
 async function askName() {
 	$("ios").hidden = true;
 	try {
-		const people = await api("people", { key: room });
-		$("names").replaceChildren(...people.map(({ id, name }) => make("button", { type: "button", textContent: name, onclick: () => enter({ id }) })));
+		const { people, covers } = await api("people", { key: room });
+		$("covers").replaceChildren(...(covers.length ? covers.map((cover) => box({ cover, game: "" })) : [make("img", { src: "/icon.svg", alt: "" })]));
+		$("names").replaceChildren(...people.map(({ id, name }) => make("button", { type: "button", className: "quiet", textContent: name, onclick: () => enter({ id }) })));
 		$("known").hidden = !people.length;
 		$("who").hidden = false;
 	} catch (error) {
@@ -72,39 +73,155 @@ $("who").onsubmit = (event) => {
 };
 $("skip").onclick = askName;
 
-/* The house */
+/* The colours of the page, taken from the game's picture */
 
-let lit = new Set();
-function drawHouse() {
+const hueOf = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const art = (id) => `/api/art/${id}`;
+
+async function colours(id) {
+	const image = Object.assign(new Image(), { src: art(id) });
+	await image.decode();
+	const [width, height] = [48, 27];
+	const canvas = Object.assign(document.createElement("canvas"), { width, height });
+	const paper = canvas.getContext("2d");
+	paper.drawImage(image, 0, 0, width, height);
+	const { data } = paper.getImageData(0, 0, width, height);
+	// Oklab, each pixel weighing as much as it is colourful
+	let [a, b, weight] = [0, 0, 0];
+	for (let i = 0; i < data.length; i += 4) {
+		const [r, g, bl] = [0, 1, 2].map((n) => (data[i + n] / 255) ** 2.2);
+		const l = Math.cbrt(.4122 * r + .5363 * g + .0515 * bl);
+		const m = Math.cbrt(.2119 * r + .6807 * g + .1074 * bl);
+		const s = Math.cbrt(.0883 * r + .2817 * g + .63 * bl);
+		const [x, y] = [1.978 * l - 2.4286 * m + .4506 * s, .0259 * l + .7828 * m - .8087 * s];
+		const chroma = Math.hypot(x, y);
+		a += x * chroma;
+		b += y * chroma;
+		weight += chroma;
+	}
+	// A phone shows a third of a wide picture: the third with the most going on, not the sky in the middle
+	const busy = Array.from({ length: width }, (_, x) => {
+		let sum = 0;
+		for (let y = 1; y < height * .7; y++) for (let n = 0; n < 3; n++) sum += Math.abs(data[(y * width + x) * 4 + n] - data[((y - 1) * width + x) * 4 + n]);
+		return sum;
+	});
+	const third = width / 3;
+	const from = (x) => busy.slice(x, x + third).reduce((s, v) => s + v);
+	const best = Array.from({ length: width - third + 1 }, (_, x) => x).reduce((a, b) => (from(b) > from(a) ? b : a));
+	return { focus: 100 * best / (width - third), hue: (Math.atan2(b, a) * 180 / Math.PI + 360) % 360, tint: Math.min(1, Math.hypot(a, b) / (weight || 1) / .06) };
+}
+
+const looks = new Map();
+function look({ cover, scene, game }) {
+	const id = scene ?? cover;
+	if (!id) return { hue: hueOf(game), tint: 1, focus: 50 };
+	if (!looks.has(id)) looks.set(id, colours(id).catch(() => ({ hue: 268, tint: 1, focus: 50 })));
+	return looks.get(id);
+}
+
+let painted;
+async function paint({ cover, scene, game }) {
+	const id = scene ?? cover ?? game;
+	if (painted === id) return;
+	painted = id;
+	const { hue, tint } = await look({ cover, scene, game });
+	if (painted !== id) return;
+	document.documentElement.style.setProperty("--hue", hue);
+	document.documentElement.style.setProperty("--tint", tint);
+	document.querySelector('meta[name="theme-color"]').content = `oklch(25% ${.055 * tint} ${hue})`;
+}
+
+function box({ game, cover }, tag = "div") {
+	const e = make(tag, { className: `box${cover ? "" : " bare"}` }, cover ? make("img", { src: art(cover), alt: "" }) : make("span", { textContent: game }));
+	e.style.setProperty("--own", hueOf(game));
+	return e;
+}
+
+/* The game */
+
+const where = (p) => (p.console ? `Sur ${p.name}` : p.name);
+const PAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 7h9A4.5 4.5 0 0 1 21 11.500l.6 4A2.600 2.600 0 0 1 17 17.500L15.300 15H8.700L7 17.500a2.600 2.600 0 0 1-4.600-2l.6-4A4.500 4.500 0 0 1 7.500 7zM8 9.700v3M6.500 11.200h3M15.800 10.200v.01M17.300 12.200v.01"/></svg>';
+
+let staged;
+function drawStage() {
 	const now = Date.now() + skew;
 	const playing = state.people.filter((p) => p.game);
-	const others = state.people.filter((p) => !p.game).sort((a, b) => b.online - a.online || b.seen - a.seen);
-	$("title").textContent = playing.length ? "Ça joue !" : "Personne ne joue";
-	$("house").replaceChildren(
-		...playing.map((p) => make("div", { className: `window lit${lit.has(p.id) ? "" : " new"}` },
-			make("b", { textContent: p.game }),
-			make("small", { textContent: `${p.console ? `Sur ${p.name}` : p.name}${p.console ? "" : " sur PC"}, depuis ${lasted(now - p.since)}` }))),
-		...others.map((p) => make("div", { className: `window${p.online ? " here" : ""}` },
-			make("b", { textContent: p.name }),
-			make("small", { textContent: p.online ? (p.console ? "allumé" : "en ligne") : `vu ${when(p.seen)}` }))));
-	lit = new Set(playing.map((p) => p.id));
+	const last = state.recent[0];
+	const shown = playing.length ? playing : last ? [last] : [];
+	const wanted = JSON.stringify(shown.map((p) => [playing.length, p.id, p.game, p.cover, p.scene]));
+	if (staged !== wanted) {
+		staged = wanted;
+		$("stage").replaceChildren(...shown.map((p) => {
+			const title = playing.length ? p.game : "Personne ne joue";
+			const cover = p.cover && box(p, "button");
+			if (cover) Object.assign(cover, { ariaLabel: `Détails de ${p.game}`, onclick: () => openSheet(p.game) });
+			const article = make("article", { className: `game ${playing.length ? "playing" : "over"}${p.scene || p.cover ? "" : " bare"}` },
+				(p.scene || p.cover) && make("img", { className: `scene${p.scene ? "" : " far"}`, src: art(p.scene ?? p.cover), alt: "" }),
+				make("div", { className: "what" }, cover, make("div", {},
+					make("h1", { textContent: title, className: title.length > 20 ? "long" : "" }),
+					make("p"))));
+			article.style.setProperty("--own", hueOf(p.game));
+			Promise.resolve(look(p)).then(({ focus }) => article.style.setProperty("--focus", `${focus}%`));
+			return article;
+		}));
+		if (!shown.length) {
+			$("stage").replaceChildren(make("article", { className: "game over bare" }, make("div", { className: "what" }, make("div", {},
+				make("h1", { textContent: "Personne ne joue" }), make("p", { textContent: "Dès qu'une partie commence, elle s'affiche ici." })))));
+		}
+		document.title = `Qui joue ? ${playing[0]?.game ?? ""}`;
+		if (shown.length) paint(shown[0]);
+	}
+	const lines = document.querySelectorAll("#stage .what p");
+	shown.forEach((p, i) => (lines[i].textContent = playing.length
+		? `${where(p)}${p.console ? "" : ", sur PC"}, depuis ${lasted(now - p.since)}`
+		: `La dernière partie, c'était ${p.game} ${p.console ? `sur ${p.name}` : `par ${p.name}`}, ${when(p.end)}.`));
 }
 
-const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20h4"/>';
-function bell(game) {
-	const muted = state.muted.includes(game);
-	const button = make("button", { className: "bell", ariaPressed: String(muted), ariaLabel: muted ? `Me prévenir pour ${game}` : `Ne plus me prévenir pour ${game}` });
-	button.innerHTML = `${BELL}${muted ? '<path d="M4 4l16 16"/>' : ""}</svg>`;
-	button.onclick = () => api("mute", { game, muted: !muted });
-	return button;
+function drawPeople() {
+	const rank = (p) => (p.game ? 0 : p.online ? 1 : 2);
+	$("people").replaceChildren(...state.people.toSorted((a, b) => rank(a) - rank(b) || b.seen - a.seen).map((p) => {
+		const face = make("div", { className: `face${p.console ? " console" : ""}`, textContent: [...p.name][0].toUpperCase() });
+		if (p.console) face.innerHTML = PAD;
+		face.style.setProperty("--own", hueOf(p.id));
+		return make("li", { className: p.online ? "here" : "away" }, face, make("b", { textContent: p.id === state.me ? "Toi" : p.name }),
+			make("small", { textContent: p.game ? "en jeu" : p.online ? (p.console ? "allumé" : "en ligne") : `vu ${when(p.seen, true)}` }));
+	}));
 }
 
+let shelved;
 function drawRecent() {
+	const wanted = JSON.stringify([state.recent, new Date().getDate()]);
+	if (shelved === wanted) return;
+	shelved = wanted;
 	$("earlier").hidden = !state.recent.length;
-	$("recent").replaceChildren(...state.recent.map((r) => make("li", {},
-		make("span", { textContent: r.game }, make("small", { textContent: `${r.name}, ${lasted(r.end - r.start)}, fini ${when(r.end)}` })),
-		bell(r.game))));
+	$("recent").replaceChildren(...state.recent.map((r) => {
+		const cover = box(r, "button");
+		Object.assign(cover, { ariaLabel: `Détails de ${r.game}`, onclick: () => openSheet(r.game) });
+		return make("li", {}, cover, make("p", {}, make("b", { textContent: r.game }), make("small", { textContent: `${r.name}, ${when(r.end, true)}` })));
+	}));
 }
+
+/* A game's sheet: how long it was played, and its notifications */
+
+let open;
+function openSheet(game) {
+	open = game;
+	drawSheet();
+	$("sheet").showModal();
+}
+function drawSheet() {
+	if (!open) return;
+	const played = state.recent.find((r) => r.game === open);
+	const game = played ?? state.people.find((p) => p.game === open) ?? { game: open };
+	const muted = state.muted.includes(open);
+	$("sheet").replaceChildren(
+		make("div", {}, box(game), make("div", {}, make("h2", { textContent: open }),
+			make("p", { className: "hint", textContent: played ? `${lasted(played.total)} de jeu en ${played.times} partie${played.times > 1 ? "s" : ""} ces 30 derniers jours.` : "C'est la première partie." }))),
+		make("button", { className: "main", textContent: muted ? "Me prévenir pour ce jeu" : "Ne plus me prévenir pour ce jeu", onclick: () => api("mute", { game: open, muted: !muted }) }),
+		make("button", { className: "quiet", textContent: "Fermer", onclick: () => $("sheet").close() }));
+}
+$("sheet").onclose = () => (open = null);
+$("sheet").onclick = (event) => event.target === $("sheet") && $("sheet").close();
 
 /* Notifications, installation, PC */
 
@@ -115,9 +232,9 @@ async function subscribe() {
 	await api("push", await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }));
 }
 
-function step(text, label, action) {
+function step(text, label, action, { done, className = "main" } = {}) {
 	const problem = make("p", { className: "hint", role: "alert" });
-	const button = make("button", { textContent: label });
+	const button = make("button", { className, textContent: label });
 	button.onclick = async () => {
 		// A browser that never took notifications needs up to 30 s for its first subscription
 		button.disabled = true;
@@ -125,6 +242,7 @@ function step(text, label, action) {
 		problem.textContent = "";
 		try {
 			await action();
+			problem.textContent = done ?? "";
 		} catch (error) {
 			problem.textContent = error.message;
 		}
@@ -142,15 +260,15 @@ function drawSetup() {
 	drawn = wanted;
 	$("setup").replaceChildren(...[
 		pushable && !state.push && step("Reçois une notification quand une partie commence, et quand elle se termine.", "Activer les notifications", subscribe),
-		!pushable && ios && make("p", { className: "hint", textContent: "Pour les notifications, ouvre « Qui joue ? » depuis ton écran d'accueil." }),
-		install && !installed && step("Garde « Qui joue ? » comme une vraie appli sur cet appareil.", "Installer l'appli", async () => {
+		!pushable && ios && make("p", { className: "hint", textContent: "Pour les notifications, ouvre « Qui joue ? » depuis ton écran d'accueil." }),
+		install && !installed && step("Garde « Qui joue ? » comme une vraie appli sur cet appareil.", "Installer l'appli", async () => {
 			await install.prompt();
 			install = null;
 			drawSetup();
-		}),
-		windows && !state.pc && step("Montre aux autres à quoi tu joues sur ce PC. Ouvre le fichier téléchargé : si Windows affiche un écran bleu, choisis « Informations complémentaires » puis « Exécuter quand même ».", "Ajouter ce PC", async () => {
+		}, { className: "quiet" }),
+		windows && !state.pc && step("Montre aux autres à quoi tu joues sur ce PC. Seul le nom du jeu est envoyé.", "Ajouter ce PC", async () => {
 			location.href = `/pc/QuiJoue-${(await api("code", {})).code}.exe`;
-		}),
+		}, { done: "Ouvre maintenant le fichier téléchargé. Si Windows affiche un écran bleu, choisis « Informations complémentaires », puis « Exécuter quand même »." }),
 	].filter(Boolean));
 }
 addEventListener("beforeinstallprompt", (event) => {
@@ -160,15 +278,24 @@ addEventListener("beforeinstallprompt", (event) => {
 });
 
 function draw() {
-	drawHouse();
+	drawStage();
+	drawPeople();
 	drawRecent();
+	drawSheet();
 	drawSetup();
-	$("leave").textContent = `Tu n'es pas ${state.people.find((p) => p.id === state.me).name} ?`;
+	$("leave").textContent = `Tu n'es pas ${state.people.find((p) => p.id === state.me).name} ?`;
 }
+$("share").onclick = async () => {
+	const url = `${location.origin}/g/${room}`;
+	if (phone && navigator.share) return navigator.share({ title: "Qui joue ?", url }).catch(() => {});
+	await navigator.clipboard.writeText(url);
+	$("share").textContent = "Lien copié";
+	setTimeout(() => ($("share").textContent = "Partager le lien"), 2500);
+};
 $("leave").onclick = async () => {
 	const subscription = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
 	await subscription?.unsubscribe();
-	await api("push", null).catch(() => {});
+	await api("leave", {}).catch(() => {});
 	forget();
 };
 
@@ -211,7 +338,7 @@ document.addEventListener("visibilitychange", () => {
 	old?.close();
 });
 addEventListener("online", connect);
-setInterval(() => state && drawHouse(), 30e3);
+setInterval(() => state && (drawStage(), drawPeople()), 15e3);
 
 function forget() {
 	localStorage.removeItem(store);

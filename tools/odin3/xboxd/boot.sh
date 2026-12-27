@@ -64,6 +64,8 @@ fi
 # The published emulator builds (tools/odin3/updates), at boot only: a restart by "boot.sh install"
 # leaves the console alone. update.sh detaches into its own session, so a restart does not cut an install
 [ -f $D/update.sh ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 900 ] && sh $D/update.sh
+# Tells the group which game is on (tools/odin3/presence)
+[ -f $D/presence.sh ] && setsid sh $D/presence.sh < /dev/null > /dev/null 2>&1 &
 
 # MUGEN through Winlator: "<game>.odin3.exe" leaves .odin3-exit when the game quits, where Winlator
 # would reopen its own menu: Winlator is stopped instead and ES-DE comes back. Watched below FUSE,

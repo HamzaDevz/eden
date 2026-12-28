@@ -28,6 +28,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import androidx.navigation.NavOptions
 import org.yuzu.yuzu_emu.fragments.EmulationFragment
 import org.yuzu.yuzu_emu.utils.CustomSettingsHandler
@@ -144,6 +145,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.gameLaunched = true
+        runningActivity = this
         ThemeHelper.setTheme(this)
 
         super.onCreate(savedInstanceState)
@@ -292,6 +294,9 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(romSwapStopTimeoutRunnable)
+        if (exitingToFrontend && isFinishing) {
+            endProcess()
+        }
         super.onDestroy()
         inputManager.unregisterInputDeviceListener(this)
         displayManager.unregisterDisplayListener(displayListener)
@@ -299,6 +304,25 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         TermuxHook.stop()
         stopForegroundService(this)
         NativeLibrary.playTimeManagerStop()
+    }
+
+    // Android keeps the process, and its memory, once the activity is gone. End it when the core has
+    // stopped, with time for the services stopped by onDestroy to go. A game launched meanwhile runs
+    // in this process: keep it then.
+    private fun endProcess() {
+        val end = Runnable {
+            if (runningActivity === this) {
+                Log.info("[EmulationActivity] Game closed, ending the process")
+                Process.killProcess(Process.myPid())
+            }
+        }
+        val fragment = currentEmulationFragment()
+        if (fragment == null) {
+            mainHandler.postDelayed(end, 500)
+        } else {
+            fragment.notifyWhenEmulationThreadStops { mainHandler.postDelayed(end, 500) }
+        }
+        mainHandler.postDelayed(end, 10_000)
     }
 
     override fun onUserLeaveHint() {
@@ -576,6 +600,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         if (currentEmulationFragment()?.exitGame() != true &&
             !NativeLibrary.isRunning() && !NativeLibrary.isPaused()
         ) {
+            processSessionGame = null
             finishAffinity()
         }
         return true
@@ -970,6 +995,8 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         private const val ROM_SWAP_STOP_TIMEOUT_MS = 5000L
         @Volatile
         private var processHasEmulationSession = false
+
+        private var runningActivity: EmulationActivity? = null
         @Volatile
         private var processSessionGame: Game? = null
 

@@ -1,5 +1,5 @@
 # The Odin 3 build of eden stays up to date with nobody touching it.
-# Every night: upstream master is merged into odin3; the merge must keep every change of ours
+# Started by hand only (the nightly merge runs on the Mac, which tries it on the console first): upstream master is merged into odin3; the merge must keep every change of ours
 # (keep_ours.py), the APK must build and the odin3 tests must pass against it. All green: master is
 # set to upstream, odin3 takes the merge, and the APK goes to the console's manifest (publish.sh), which
 # installs it by itself at its next boot (update.sh) and goes back if it does not stay up.
@@ -13,8 +13,6 @@ on:
     paths-ignore: ["**.md"]
   pull_request:
     branches: [odin3]
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
 
 concurrency:

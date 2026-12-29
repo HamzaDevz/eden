@@ -232,6 +232,15 @@ async function subscribe() {
 	await api("push", await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }));
 }
 
+// A phone can drop its subscription without a word: the button to turn notifications on comes back
+let checked;
+async function check() {
+	if (checked || !state.push) return;
+	checked = true;
+	const worker = await navigator.serviceWorker.ready;
+	if (Notification.permission !== "granted" || !(await worker.pushManager.getSubscription())) await api("push", null);
+}
+
 function step(text, label, action, { done, className = "main" } = {}) {
 	const problem = make("p", { className: "hint", role: "alert" });
 	const button = make("button", { className, textContent: label });
@@ -292,6 +301,7 @@ function drawSetup() {
 	drawn = wanted;
 	$("setup").replaceChildren(...[
 		pushable && !state.push && step("Reçois une notification quand une partie commence, et quand elle se termine.", "Activer les notifications", subscribe),
+		pushable && state.push && step("Les notifications sont activées sur cet appareil.", "Recevoir un essai", subscribe, { done: "Envoyé : la notification arrive dans quelques secondes.", className: "quiet" }),
 		!pushable && ios && make("p", { className: "hint", textContent: "Pour les notifications, ouvre « Qui joue ? » depuis ton écran d'accueil." }),
 		install && !installed && step("Garde « Qui joue ? » comme une vraie appli sur cet appareil.", "Installer l'appli", async () => {
 			await install.prompt();
@@ -315,6 +325,7 @@ function draw() {
 	drawRecent();
 	drawSheet();
 	drawSetup();
+	if ("PushManager" in window) check().catch(console.error);
 	drawDoor();
 	$("leave").textContent = `Tu n'es pas ${state.people.find((p) => p.id === state.me).name} ?`;
 }

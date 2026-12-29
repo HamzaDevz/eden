@@ -220,7 +220,7 @@ export class Group extends DurableObject {
 	}
 
 	everyone() {
-		return json({ people: this.all("SELECT id, name, console, owner, seen FROM people"), devices: this.devices(""), requests: this.requests() });
+		return json({ people: this.all("SELECT id, name, console, owner, seen FROM people"), devices: this.devices(""), requests: this.requests(), pushed: this.ctx.storage.kv.get("pushed") ?? {} });
 	}
 
 	devices(token) {
@@ -281,9 +281,11 @@ export class Group extends DurableObject {
 		this.ctx.storage.kv.put("origin", origin);
 		this.sql.exec("UPDATE devices SET push = ? WHERE token = ?", subscription && JSON.stringify(subscription), device.token);
 		if (subscription) {
-			await this.push({ ...device, push: JSON.stringify(subscription) }, {
+			const status = await this.push({ ...device, push: JSON.stringify(subscription) }, {
 				title: "C'est activé", body: "Tu seras prévenu ici quand une partie commence ou se termine.", tag: "hello",
 			});
+			this.tell();
+			return status < 300 ? json({}) : json({ error: `Les notifications de cet appareil ont refusé l'essai (${status}).` }, 502);
 		}
 		this.tell();
 		return json({});
@@ -381,14 +383,19 @@ export class Group extends DurableObject {
 	async push(device, message, game) {
 		const { kv } = this.ctx.storage;
 		const origin = kv.get("origin");
+		let status = 599; // no answer at all
 		try {
 			const answer = await send(await this.keys(), origin, JSON.parse(device.push), { ...message, ...this.art(game), url: `/g/${this.env.KEY}` });
+			status = answer.status;
 			// The app was removed or its notifications turned off: the push service forgets it for good
 			if (answer.status === 404 || answer.status === 410) this.sql.exec("UPDATE devices SET push = NULL WHERE token = ?", device.token);
 			else if (!answer.ok) console.error("Push refused", answer.status, await answer.text());
 		} catch (error) {
 			console.error("Push failed", error);
 		}
+		// The last answer of each device's push service, for "deploy.sh people"
+		kv.put("pushed", { ...kv.get("pushed"), [device.id]: { status, at: Date.now() } });
+		return status;
 	}
 
 	async keys() {

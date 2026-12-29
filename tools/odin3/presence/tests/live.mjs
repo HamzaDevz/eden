@@ -125,7 +125,10 @@ let vapid = states.at(-1).vapid;
 if (mozilla.readyState !== 1) await new Promise((resolve) => (mozilla.onopen = resolve));
 mozilla.send(JSON.stringify({ messageType: "hello", use_webpush: true, uaid: "", broadcasts: {} }));
 const endpoint = await registered.promise;
-await api("push", { endpoint, keys: { p256dh: b64(ecdh.getPublicKey()), auth: b64(auth) } }, token);
+const theirs = { p256dh: b64(ecdh.getPublicKey()), auth: b64(auth) };
+await assert.rejects(api("push", { endpoint: "https://fcm.googleapis.com/fcm/send/nobody", keys: theirs }, token), /502/);
+await api("push", { endpoint, keys: theirs }, token);
+assert(Object.values((await api("people", {}, admin)).pushed).some((p) => p.status === 201));
 assert.equal((await heard()).title, "C'est activé");
 
 // One comes in, one does not, and the one who came in is sent away

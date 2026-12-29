@@ -26,9 +26,16 @@ in_front() {
     case "$power" in *mWakefulness=Awake*) ;; *) return ;; esac
     idle=${power##*lastUserActivityTime=*\(}
     [ "${idle%% ms ago*}" -lt $IDLE ] 2>/dev/null || return
-    app=$(dumpsys activity activities | grep ' ResumedActivity:' | head -n 1)
-    app=${app#* u0 }
-    app=${app%% *}
+    # What adb started is one of our tests: nobody plays, and ES-DE's log would name another game
+    app=$(dumpsys activity activities | awk '
+        /\* Task\{/ { match($0, /#[0-9]+/); task = substr($0, RSTART + 1, RLENGTH - 1) }
+        /launchedFromPackage=com\.android\.shell/ { test[task] = 1 }
+        / ResumedActivity:/ && !front { front = $0 }
+        END {
+            match(front, / t[0-9]+/); task = substr(front, RSTART + 2, RLENGTH - 2)
+            sub(/.* u0 /, "", front); sub(/ .*/, "", front)
+            if (!(task in test)) print front
+        }')
     # Eden back on its own list of games
     case "$app" in */org.yuzu.yuzu_emu.ui.main.MainActivity) return ;; esac
     echo "${app%%/*}"

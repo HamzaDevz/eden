@@ -30,11 +30,9 @@
 
 #include <android/api-level.h>
 #include <android/native_window_jni.h>
-#include <common/fs/fs.h>
 #include <core/file_sys/patch_manager.h>
 #include <core/file_sys/savedata_factory.h>
 #include <core/loader/nro.h>
-#include <frontend_common/content_manager.h>
 #include <jni.h>
 
 extern "C" {
@@ -42,17 +40,8 @@ extern "C" {
 }
 
 #include "jni/multiplayer/multiplayer.h"
-#include "common/android/android_common.h"
-#include "common/android/id_cache.h"
-#include "common/dynamic_library.h"
-#include "common/fs/fs_util.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "common/scm_rev.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
-#include "common/string_util.h"
-#include "common/thread.h"
 #include "core/play_time_manager.h"
 #include "core/constants.h"
 #include "core/core.h"
@@ -85,11 +74,6 @@ extern "C" {
 #include "core/hle/service/set/system_settings_server.h"
 #include "core/loader/loader.h"
 #include "core/tools/game_bridge.h"
-#include "frontend_common/config.h"
-#include "frontend_common/firmware_manager.h"
-#ifdef ENABLE_UPDATE_CHECKER
-#include "frontend_common/update_checker.h"
-#endif
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_types.h"
@@ -104,11 +88,22 @@ extern "C" {
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_surface.h"
 #include "video_core/shader_notify.h"
-#include "network/announce_multiplayer_session.h"
 
 #ifdef ENABLE_WEB_SERVICE
 import web_service;
 #endif
+
+import common.thread;
+import common.uuid;
+import common.fs;
+import common;
+import common.settings;
+import common.scm;
+import common.android;
+import common.net;
+
+import network;
+import frontend;
 
 #define jconst [[maybe_unused]] const auto
 #define jauto [[maybe_unused]] auto

@@ -5,9 +5,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/logging.h"
-#include "common/frontend/emu_window.h"
+
 #include "video_core/vulkan_common/vulkan_surface.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+
+import common.frontend;
 
 namespace Vulkan {
 
@@ -36,7 +38,7 @@ vk::SurfaceKHR CreateSurface(
             .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
             .pNext = nullptr,
             .flags = 0,
-            .pLayer = static_cast<const CAMetalLayer*>(window_info.render_surface),
+            .pLayer = static_cast<CAMetalLayer*>(window_info.render_surface),
         };
         const auto vkCreateMetalSurfaceEXT = reinterpret_cast<PFN_vkCreateMetalSurfaceEXT>(dld.vkGetInstanceProcAddr(*instance, "vkCreateMetalSurfaceEXT"));
         if (!vkCreateMetalSurfaceEXT ||

@@ -10,8 +10,6 @@
 #include <condition_variable>
 #include <mutex>
 
-#include "common/common_types.h"
-#include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -20,6 +18,9 @@
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+
+import common.thread;
+import common.types;
 
 namespace VideoCore {
 class ShaderNotify;
@@ -56,7 +57,18 @@ public:
         return static_cast<bool>(pipeline);
     }
 
+    /// Large storage buffers: built with the per-binding address table (only once a draw of the
+    /// table-less pipeline bound a buffer larger than the device's storage buffer range).
+    void SetLargeStorage(bool value) noexcept {
+        uses_large_storage = value;
+    }
+    [[nodiscard]] bool WantsLargeStorage() const noexcept {
+        return wants_large_storage && !uses_large_storage;
+    }
+
 private:
+    bool uses_large_storage{};
+    bool wants_large_storage{};
     const Device& device;
     vk::PipelineCache& pipeline_cache;
     GuestDescriptorQueue& guest_descriptor_queue;

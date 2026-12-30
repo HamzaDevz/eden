@@ -5,20 +5,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <span>
 #include <thread>
 #include <vector>
 #include <bit>
 #include <numeric>
-#include "common/cityhash.h"
-#include "common/fs/fs.h"
-#include "common/fs/path_util.h"
-#include "common/thread_worker.h"
 #include "common/trace.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
@@ -26,6 +24,7 @@
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/program_header.h"
+
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
@@ -51,6 +50,11 @@
 #include "../../android/app/src/main/jni/android_settings.h"
 #endif
 
+import common.hash;
+import common.thread;
+import common.fs;
+import common;
+
 namespace Vulkan {
 
 namespace {
@@ -68,6 +72,47 @@ constexpr u32 CACHE_VERSION = 19;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
+
+// On disk a graphics key keeps the layout version 19 started with, without the depth range that was
+// added to it since: caches made before stay readable, and by the builds before too. Keys that emulate
+// a depth range have it appended, announced by a bit unused in raw2.
+constexpr size_t DEPTH_RANGE_BEGIN =
+    offsetof(GraphicsPipelineCacheKey, state) + offsetof(FixedPipelineState, depth_range_scale);
+constexpr size_t DEPTH_RANGE_SIZE = sizeof(u32) * 2;
+constexpr size_t DEPTH_RANGE_END = DEPTH_RANGE_BEGIN + DEPTH_RANGE_SIZE;
+constexpr u32 DISK_HAS_DEPTH_RANGE = 1U << 31;
+static_assert(offsetof(FixedPipelineState, depth_range_offset) ==
+              offsetof(FixedPipelineState, depth_range_scale) + sizeof(u32));
+static_assert(offsetof(FixedPipelineState, viewport_swizzles) ==
+              offsetof(FixedPipelineState, depth_range_scale) + DEPTH_RANGE_SIZE);
+
+std::vector<char> ToDiskKey(GraphicsPipelineCacheKey key) {
+    const bool has_depth_range{key.state.depth_range_scale != 0};
+    if (has_depth_range) {
+        key.state.raw2 |= DISK_HAS_DEPTH_RANGE;
+    }
+    const char* const bytes{reinterpret_cast<const char*>(&key)};
+    std::vector<char> disk(bytes, bytes + DEPTH_RANGE_BEGIN);
+    disk.insert(disk.end(), bytes + DEPTH_RANGE_END, bytes + sizeof(key));
+    if (has_depth_range) {
+        disk.insert(disk.end(), bytes + DEPTH_RANGE_BEGIN, bytes + DEPTH_RANGE_END);
+    }
+    return disk;
+}
+
+GraphicsPipelineCacheKey ReadDiskKey(std::ifstream& file) {
+    GraphicsPipelineCacheKey key;
+    char* const bytes{reinterpret_cast<char*>(&key)};
+    file.read(bytes, DEPTH_RANGE_BEGIN);
+    file.read(bytes + DEPTH_RANGE_END, sizeof(key) - DEPTH_RANGE_END);
+    key.state.depth_range_scale = 0;
+    key.state.depth_range_offset = 0;
+    if ((key.state.raw2 & DISK_HAS_DEPTH_RANGE) != 0) {
+        key.state.raw2 &= ~DISK_HAS_DEPTH_RANGE;
+        file.read(bytes + DEPTH_RANGE_BEGIN, DEPTH_RANGE_SIZE);
+    }
+    return key;
+}
 
 template <typename Container>
 auto MakeSpan(Container& container) {
@@ -260,6 +305,10 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
         info.convert_depth_mode = gl_ndc;
         break;
     case Shader::Stage::Fragment: {
+        if (key.state.depth_range_scale != 0 && !info.previous_stage_stores[Shader::IR::Attribute::ViewportIndex] &&
+            (key.state.depth_enabled || program.info.loads[Shader::IR::Attribute::PositionZ])) {
+            info.depth_range = std::array{std::bit_cast<float>(key.state.depth_range_scale), std::bit_cast<float>(key.state.depth_range_offset)};
+        }
         info.alpha_test_func = MaxwellToCompareFunction(
             key.state.UnpackComparisonOp(key.state.alpha_test_func.Value()));
         info.alpha_test_reference = std::bit_cast<float>(key.state.alpha_test_ref);
@@ -404,6 +453,10 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             device.IsUniformAndStorageBuffer16BitAccessSupported(),
         .support_storage_buffer_16bit = device.IsStorageBuffer16BitAccessSupported(),
         .support_int64 = device.IsShaderInt64Supported(),
+        // Off in the shared profile: each pipeline gets the table path only once it binds an
+        // oversized buffer (CurrentGraphicsPipeline / CurrentComputePipeline). Devices with a
+        // 4 GiB storage buffer range never do, so they never compile it.
+        .support_large_storage_buffers = false,
         .support_vertex_instance_id = false,
         .support_float_controls = device.IsKhrShaderFloatControlsSupported(),
         .support_separate_denorm_behavior =
@@ -486,6 +539,14 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .max_user_clip_distances = device.GetMaxUserClipDistances()
     };
 
+    // Oversized binds need buffer device address + Int64; a device whose storage buffer range
+    // covers every 32-bit guest size never has one (AMD's Windows driver lost the device in
+    // Xenoblade 2 with the table compiled into every shader).
+    large_storage_capable = device.IsBufferDeviceAddressSupported() &&
+                            device.IsShaderInt64Supported() &&
+                            device.GetMaxStorageBufferRange() < (std::numeric_limits<u32>::max)();
+    large_profile = profile;
+    large_profile.support_large_storage_buffers = true;
     host_info = Shader::HostTranslateInfo{
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
         .max_per_stage_descriptor_sampled_images = device.GetMaxPerStageDescriptorSampledImages(),
@@ -513,6 +574,10 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_attribute_texture_handle = true,
     };
     host_info.ApplyDescriptorLimitPolicy();
+    // Only graphics pipelines bind pointer windows; their metadata uses device addresses.
+    graphics_host_info = host_info;
+    graphics_host_info.support_pointer_windows =
+        device.IsBufferDeviceAddressSupported() && device.IsShaderInt64Supported();
 
     if (device.GetMaxVertexInputAttributes() < Maxwell::NumVertexAttributes) {
         LOG_WARNING(Render_Vulkan, "maxVertexInputAttributes is too low: {} < {}",
@@ -594,15 +659,72 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
         return nullptr;
     }
     graphics_key.state.Refresh(*maxwell3d, dynamic_features);
+    graphics_key.state.depth_range_scale = 0;
+    graphics_key.state.depth_range_offset = 0;
+    const auto& regs = maxwell3d->regs;
+    const auto polygon_offset = regs.polygon_offset_point_enable || regs.polygon_offset_line_enable || regs.polygon_offset_fill_enable;
+    const auto can_scale_depth_bias = [&] {
+        if (!polygon_offset || regs.depth_bias == 0.0f || device.IsExtDepthBiasControlSupported()) {
+            return true;
+        }
+        // Floating-point format-dependent bias changes with the primitive's depth exponent.
+        const auto format = MaxwellToVK::SurfaceFormat(
+            device, FormatType::Optimal, false,
+            VideoCore::Surface::PixelFormatFromDepthFormat(regs.zeta.format)).format;
+        return format == VK_FORMAT_D16_UNORM || format == VK_FORMAT_D16_UNORM_S8_UINT ||
+               format == VK_FORMAT_X8_D24_UNORM_PACK32 || format == VK_FORMAT_D24_UNORM_S8_UINT;
+    };
+    if (!device.IsExtDepthRangeUnrestrictedSupported() && regs.viewport_scale_offset_enabled &&
+        regs.anti_alias_samples_mode == Tegra::Texture::MsaaMode::Msaa1x1 && !graphics_key.state.early_z &&
+        can_scale_depth_bias()) {
+        const auto& viewport = regs.viewport_transform[0];
+        const float min_depth = viewport.translate_z - viewport.scale_z * graphics_key.state.ndc_minus_one_to_one.Value();
+        const float max_depth = viewport.translate_z + viewport.scale_z;
+        const float clamped_min = std::clamp(min_depth, 0.0f, 1.0f);
+        const float clamped_max = std::clamp(max_depth, 0.0f, 1.0f);
+        if ((min_depth != clamped_min || max_depth != clamped_max) && clamped_min != clamped_max) {
+            const float scale = (max_depth - min_depth) / (clamped_max - clamped_min);
+            const float offset = min_depth - scale * clamped_min;
+            if (std::isfinite(scale) && std::isfinite(offset)) {
+                graphics_key.state.depth_range_scale = std::bit_cast<u32>(scale);
+                graphics_key.state.depth_range_offset = std::bit_cast<u32>(offset);
+            }
+        }
+    }
 
     if (current_pipeline) {
         GraphicsPipeline* const next{current_pipeline->Next(graphics_key)};
         if (next) {
             current_pipeline = next;
-            return BuiltPipeline(current_pipeline);
+            return LargeStorageVariant(BuiltPipeline(current_pipeline));
         }
     }
-    return CurrentGraphicsPipelineSlowPath();
+    return LargeStorageVariant(CurrentGraphicsPipelineSlowPath());
+}
+
+GraphicsPipeline* PipelineCache::LargeStorageVariant(GraphicsPipeline* pipeline) {
+    if (!pipeline || !large_storage_capable || !pipeline->WantsLargeStorage()) {
+        return pipeline;
+    }
+    // The table-less pipeline bound a buffer larger than the device's storage buffer range (that
+    // draw was clamped): from now on its key uses a variant built with the table. Not written to
+    // the disk cache; built again the first time it is needed in a session.
+    auto& variant{large_graphics_variants[pipeline]};
+    if (!variant) {
+        LOG_INFO(Render_Vulkan, "Pipeline {:#016x}: oversized storage buffer, building the large "
+                                "storage variant",
+                 graphics_key.Hash());
+        GraphicsEnvironments environments;
+        GetGraphicsEnvironments(environments, graphics_key.unique_hashes);
+        main_pools.ReleaseContents();
+        variant = CreateGraphicsPipeline(main_pools, graphics_key, environments.Span(), nullptr,
+                                         true, true);
+        if (!variant) {
+            return pipeline;
+        }
+    }
+    GraphicsPipeline* const built{BuiltPipeline(variant.get())};
+    return built ? built : pipeline;
 }
 
 ComputePipeline* PipelineCache::CurrentComputePipeline() {
@@ -619,11 +741,28 @@ ComputePipeline* PipelineCache::CurrentComputePipeline() {
     };
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
     auto& pipeline{pair->second};
-    if (!is_new) {
+    if (is_new) {
+        pipeline = CreateComputePipeline(key, shader);
+    }
+    if (!pipeline || !large_storage_capable || !pipeline->WantsLargeStorage()) {
         return pipeline.get();
     }
-    pipeline = CreateComputePipeline(key, shader);
-    return pipeline.get();
+    // Same as LargeStorageVariant for graphics: a table variant once an oversized buffer was bound
+    auto& variant{large_compute_variants[key]};
+    if (!variant) {
+        LOG_INFO(Render_Vulkan, "Compute pipeline {:#016x}: oversized storage buffer, building the "
+                                "large storage variant",
+                 key.Hash());
+        const GPUVAddr program_base{kepler_compute->regs.code_loc.Address()};
+        ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start};
+        env.SetCachedSize(shader->size_bytes);
+        main_pools.ReleaseContents();
+        variant = CreateComputePipeline(main_pools, key, env, nullptr, true, true);
+        if (!variant) {
+            return pipeline.get();
+        }
+    }
+    return variant.get();
 }
 
 void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading,
@@ -686,8 +825,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         ++state.total;
     }};
     const auto load_graphics{[&](std::ifstream& file, std::vector<FileEnvironment> envs) {
-        GraphicsPipelineCacheKey key;
-        file.read(reinterpret_cast<char*>(&key), sizeof(key));
+        const GraphicsPipelineCacheKey key{ReadDiskKey(file)};
 
         if ((key.state.extended_dynamic_state != 0) !=
                 dynamic_features.has_extended_dynamic_state ||
@@ -814,9 +952,14 @@ void PipelineCache::LogUsedPipeline(const GraphicsPipeline* pipeline) {
         return;
     }
     // FNV-1a of the compared key bytes, cheap to recompute from vulkan.bin entries
+    // (they hold no depth range unless it is emulated)
+    const bool has_depth_range = graphics_key.state.depth_range_scale != 0;
     u64 hash = 0xcbf29ce484222325ULL;
     const auto* const bytes = reinterpret_cast<const u8*>(&graphics_key);
     for (size_t i = 0; i < graphics_key.Size(); ++i) {
+        if (!has_depth_range && i >= DEPTH_RANGE_BEGIN && i < DEPTH_RANGE_END) {
+            continue;
+        }
         hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
     }
     used_keys_pending.push_back(hash);
@@ -880,7 +1023,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline) const
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     ShaderPools& pools, const GraphicsPipelineCacheKey& key,
     std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
-    bool build_in_parallel) try {
+    bool build_in_parallel, bool large_storage) try {
     TRACE_SCOPE("PipelineCreate");
     auto hash = key.Hash();
     LOG_DEBUG(Render_Vulkan, "{:#016x}", hash);
@@ -897,7 +1040,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                                        index == static_cast<u32>(Maxwell::ShaderType::Geometry);
         if (key.unique_hashes[index] == 0 && is_emulated_stage) {
             auto topology = MaxwellToOutputTopology(key.state.topology);
-            programs[index] = GenerateGeometryPassthrough(pools.inst, pools.block, host_info,
+            programs[index] = GenerateGeometryPassthrough(pools.inst, pools.block, graphics_host_info,
                                                           *layer_source_program, topology);
             continue;
         }
@@ -912,11 +1055,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         Shader::Maxwell::Flow::CFG cfg(env, pools.flow_block, cfg_offset, index == 0);
         if (!uses_vertex_a || index != 1) {
             // Normal path
-            programs[index] = TranslateProgram(pools.inst, pools.block, env, cfg, host_info);
+            programs[index] =
+                TranslateProgram(pools.inst, pools.block, env, cfg, graphics_host_info);
         } else {
             // VertexB path when VertexA is present.
             auto& program_va{programs[0]};
-            auto program_vb{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+            auto program_vb{
+                TranslateProgram(pools.inst, pools.block, env, cfg, graphics_host_info)};
             programs[index] = MergeDualVertexPrograms(program_va, program_vb, env);
         }
 
@@ -935,6 +1080,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     }
     std::array<const Shader::Info*, Maxwell::MaxShaderStage> infos{};
     std::array<vk::ShaderModule, Maxwell::MaxShaderStage> modules;
+    float depth_range_scale{1.0f};
 
     const Shader::IR::Program* previous_stage{};
     Shader::Backend::Bindings binding;
@@ -953,13 +1099,17 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 
         TRACE_SCOPE("PipelineEmit");
         const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
+        if (runtime_info.depth_range) {
+            depth_range_scale = (*runtime_info.depth_range)[0];
+        }
         ConvertLegacyToGeneric(program, runtime_info);
-        const std::vector<u32> code{EmitSPIRV(profile, runtime_info, program, binding)};
+        const std::vector<u32> code{EmitSPIRV(large_storage ? large_profile : profile, runtime_info,
+                                              program, binding)};
         device.SaveShader(code);
         modules[stage_index] = BuildShader(device, code);
 
         // Text log + .spv dump. Text log is gated by gpu_log_level != Off; .spv dump
-        // is independent and gated only by gpu_log_shader_dumps.
+        // is independent and gated only by gpu_log_shader_dumps
         const bool should_log = GPU::Logging::IsActive();
         const bool should_dump = Settings::values.gpu_log_shader_dumps.GetValue();
         if (should_log || should_dump) {
@@ -983,10 +1133,12 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         previous_stage = &program;
     }
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
-    return std::make_unique<GraphicsPipeline>(
+    auto pipeline = std::make_unique<GraphicsPipeline>(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, thread_worker, statistics,
-        render_pass_cache, key, std::move(modules), infos);
+        render_pass_cache, key, std::move(modules), infos, depth_range_scale);
+    pipeline->SetLargeStorage(large_storage);
+    return pipeline;
 
 } catch (const Shader::Exception& exception) {
     auto hash = key.Hash();
@@ -1024,7 +1176,10 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
                 env_ptrs.push_back(&envs[index]);
             }
         }
-        SerializePipeline(key, env_ptrs, pipeline_cache_filename, CACHE_VERSION);
+        SerializePipeline(std::span<const char>(ToDiskKey(key)),
+                          std::span<const GenericEnvironment* const>(env_ptrs.data(),
+                                                                     env_ptrs.size()),
+                          pipeline_cache_filename, CACHE_VERSION);
     });
     QueueVulkanPipelineCacheFlush();
     return pipeline;
@@ -1053,7 +1208,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
 
 std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     ShaderPools& pools, const ComputePipelineCacheKey& key, Shader::Environment& env,
-    PipelineStatistics* statistics, bool build_in_parallel) try {
+    PipelineStatistics* statistics, bool build_in_parallel, bool large_storage) try {
     auto hash = key.Hash();
     if (device.HasBrokenCompute()) {
         LOG_ERROR(Render_Vulkan, "Skipping {:#016x}", hash);
@@ -1083,7 +1238,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
                     max_shared_memory / 1024);
         program.shared_memory_size = max_shared_memory;
     }
-    const std::vector<u32> code{EmitSPIRV(profile, program)};
+    const std::vector<u32> code{EmitSPIRV(large_storage ? large_profile : profile, program)};
     device.SaveShader(code);
     vk::ShaderModule spv_module{BuildShader(device, code)};
 
@@ -1108,11 +1263,13 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
         spv_module.SetObjectNameEXT(name.c_str());
     }
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
-    return std::make_unique<ComputePipeline>(device, scheduler, vulkan_pipeline_cache, descriptor_pool,
+    auto pipeline = std::make_unique<ComputePipeline>(device, scheduler, vulkan_pipeline_cache, descriptor_pool,
                                              guest_descriptor_queue, descriptor_buffer_ring,
                                              thread_worker, statistics,
                                              &shader_notify, program.info, std::move(spv_module),
                                              key.unique_hash);
+    pipeline->SetLargeStorage(large_storage);
+    return pipeline;
 
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "{}", exception.what());

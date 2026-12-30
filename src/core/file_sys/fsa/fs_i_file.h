@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include "common/overflow.h"
 #include "core/file_sys/errors.h"
 #include "core/file_sys/fs_file.h"
 #include "core/file_sys/fs_filesystem.h"
@@ -14,6 +13,8 @@
 #include "core/file_sys/vfs/vfs.h"
 #include "core/file_sys/vfs/vfs_types.h"
 #include "common/result.h"
+
+import common;
 
 namespace FileSys::Fsa {
 
@@ -140,22 +141,23 @@ private:
     }
 
     Result DoFlush() {
-        // Exists for SDK compatibiltity -- No need to flush file.
+        R_UNLESS(backend->Flush(), ResultUnknown);
         R_SUCCEED();
     }
 
     Result DoWrite(s64 offset, const void* buffer, size_t size, const WriteOption& option) {
         const std::size_t written = backend->Write(static_cast<const u8*>(buffer), size, offset);
 
-        ASSERT_MSG(written == size,
-                   "Could not write all bytes to file (requested={:016X}, actual={:016X}).", size,
-                   written);
+        R_UNLESS(written == size, ResultUnknown);
+        if (option.HasFlushFlag()) {
+            R_TRY(this->DoFlush());
+        }
 
         R_SUCCEED();
     }
 
     Result DoSetSize(s64 size) {
-        backend->Resize(size);
+        R_UNLESS(backend->Resize(size), ResultUnknown);
         R_SUCCEED();
     }
 

@@ -19,20 +19,18 @@
 #include <QString>
 #include <QTimer>
 
-#include "common/fs/fs_util.h"
-#include "common/settings_enums.h"
-#include "common/settings_input.h"
 #include "configuration/shared_widget.h"
 #include "core/core.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/xts_archive.h"
 #include "core/loader/loader.h"
-#include "frontend_common/config.h"
+
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/vk.h"
 #include "ui_configure_per_game.h"
+
 #include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/configuration/configure_applets.h"
 #include "yuzu/configuration/configure_audio.h"
@@ -49,10 +47,16 @@
 #include "yuzu/util/util.h"
 
 #include <cstddef>
-#include "common/hex_util.h"
+
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/loader/nso.h"
+
+import common.fs;
+import common;
+import common.settings;
+
+import frontend;
 
 namespace {
 /// The build id of the game's main module as it runs (the update applied), "" when it has

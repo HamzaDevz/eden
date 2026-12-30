@@ -17,6 +17,10 @@ add_library(core STATIC
     constants.h
     core.cpp
     core.h
+    core_filesystem.cpp
+    core_host.cpp
+    core_host.h
+    core_settings.cpp
     game_settings.cpp
     game_settings.h
     core_timing.cpp
@@ -171,10 +175,14 @@ add_library(core STATIC
     file_sys/vfs/vfs_cached.h
     file_sys/vfs/vfs_concat.cpp
     file_sys/vfs/vfs_concat.h
+    file_sys/vfs/vfs_document.cpp
+    file_sys/vfs/vfs_document.h
     file_sys/vfs/vfs_layered.cpp
     file_sys/vfs/vfs_layered.h
     file_sys/vfs/vfs_offset.cpp
     file_sys/vfs/vfs_offset.h
+    file_sys/vfs/vfs_overlay.cpp
+    file_sys/vfs/vfs_overlay.h
     file_sys/vfs/vfs_read_cache.cpp
     file_sys/vfs/vfs_read_cache.h
     file_sys/vfs/vfs_real.cpp
@@ -509,6 +517,9 @@ add_library(core STATIC
     hle/service/apm/apm_interface.h
     hle/service/audio/audio_controller.cpp
     hle/service/audio/audio_controller.h
+    hle/service/audio/audio_controller_output.cpp
+    hle/service/audio/audio_controller_sessions.cpp
+    hle/service/audio/audio_controller_settings.cpp
     hle/service/audio/audio_device.cpp
     hle/service/audio/audio_device.h
     hle/service/audio/audio_in_manager.cpp
@@ -1156,6 +1167,7 @@ add_library(core STATIC
     hle/service/set/setting_formats/private_settings.h
     hle/service/set/setting_formats/system_settings.cpp
     hle/service/set/setting_formats/system_settings.h
+    hle/service/set/firmware_version.h
     hle/service/set/settings.cpp
     hle/service/set/settings.h
     hle/service/set/settings_server.cpp

@@ -12,9 +12,12 @@ module;
 #include <memory>
 #include <string>
 
-#include "common/announce_multiplayer_room.h"
-
 export module web_service:announce;
+
+import network;
+
+import common.types;
+import common;
 
 import :backend;
 

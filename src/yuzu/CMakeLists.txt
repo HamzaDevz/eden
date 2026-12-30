@@ -23,6 +23,7 @@ add_executable(yuzu
     applets/qt_amiibo_settings.h
     applets/qt_amiibo_settings.ui
     applets/qt_controller.cpp
+    applets/qt_controller_selector.cpp
     applets/qt_controller.h
     applets/qt_controller.ui
     applets/qt_error.cpp
@@ -239,7 +240,7 @@ add_executable(yuzu
     data_dialog.h data_dialog.cpp data_dialog.ui
     data_widget.ui
     ryujinx_dialog.h ryujinx_dialog.cpp ryujinx_dialog.ui
-    main_window.h main_window.cpp main.ui
+    main_window.h main_window.cpp main_window_status.cpp main.ui
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
     configuration/system/profile_avatar_dialog.h configuration/system/profile_avatar_dialog.cpp
@@ -483,7 +484,13 @@ create_target_directory_groups(yuzu)
 if (WIN32 AND ENABLE_UPDATE_CHECKER)
     add_executable(updater updater/updater.cpp)
     set_target_properties(updater PROPERTIES OUTPUT_NAME "eden-updater")
-    target_link_libraries(updater PRIVATE Boost::process Boost::asio ws2_32)
+    target_link_libraries(updater PRIVATE Boost::process ws2_32)
+
+    if (BOOST_NO_HEADERS)
+        target_link_libraries(updater PRIVATE Boost::asio)
+    else()
+        target_link_libraries(updater PRIVATE Boost::headers)
+    endif()
 
     RemovePGO(updater)
 

@@ -17,8 +17,6 @@
 #include "common/logging.h"
 #include <ranges>
 #include "common/scope_exit.h"
-#include "common/settings.h"
-#include "common/frontend/graphics_context.h"
 #include "common/trace.h"
 #include "video_core/capture.h"
 #include "video_core/gpu.h"
@@ -47,6 +45,10 @@
 #if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
 #include <adrenotools/driver.h>
 #endif
+
+import common.settings;
+import common.frontend;
+
 namespace Vulkan {
 namespace {
 

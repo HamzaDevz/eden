@@ -16,10 +16,10 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
-#include "common/fs/fs_android.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "common/thread.h"
+
+import common.fs;
+import common.thread;
 #endif
 
 namespace FileSys {

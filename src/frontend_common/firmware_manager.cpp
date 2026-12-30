@@ -1,23 +1,42 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "firmware_manager.h"
+module;
+
+#include <atomic>
+#include <cstring>
 #include <filesystem>
-#include <common/fs/fs_paths.h>
+#include <map>
+#include <set>
+#include <utility>
+#include <variant>
 
-#include "common/fs/fs.h"
-#include "common/fs/path_util.h"
-
-#include "common/logging.h"
-
-#include "core/crypto/key_manager.h"
-#include "frontend_common/content_manager.h"
+#include <boost/container/flat_map.hpp>
 
 #ifdef __ANDROID__
 #include <jni.h>
-#include <common/android/id_cache.h>
-#include <common/android/android_common.h>
 #endif
+
+#include "core/core.h"
+#include "core/crypto/key_manager.h"
+#include "core/file_sys/content_archive.h"
+#include "core/file_sys/nca_metadata.h"
+#include "core/file_sys/registered_cache.h"
+#include "core/hle/service/am/am_types.h"
+#include "core/hle/service/filesystem/filesystem.h"
+#include "core/hle/service/set/system_settings_server.h"
+#include "common/logging.h"
+
+#ifdef __ANDROID__
+import common.android;
+#endif
+
+import common.fs;
+
+module frontend;
+
+import :firmware;
+import frontend.content;
 
 FirmwareManager::KeyInstallResult
 FirmwareManager::InstallKeys(std::string location, std::string extension) {
@@ -114,6 +133,12 @@ FirmwareManager::InstallKeys(std::string location, std::string extension) {
 
     // Let the frontend handle everything else
     return ErrorFailedInit;
+}
+
+bool FirmwareManager::CheckFirmwarePresence(Core::System& system) {
+    constexpr u64 MiiEditId = static_cast<u64>(Service::AM::AppletProgramId::MiiEdit);
+    auto bis_system = system.GetFileSystemController().GetSystemNANDContents();
+    return bis_system && bis_system->GetEntry(MiiEditId, FileSys::ContentRecordType::Program);
 }
 
 FirmwareManager::FirmwareCheckResult FirmwareManager::VerifyFirmware(Core::System &system) {

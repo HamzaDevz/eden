@@ -12,20 +12,14 @@
 #include <optional>
 #include <string_view>
 #include <thread>
-#include "common/container/unordered_map.h"
-#include "common/container/unordered_set.h"
 #include <utility>
 #include <vector>
+#include <cstring>
 
 #include <format>
 
 #include "common/assert.h"
-#include "common/fs/fs.h"
-#include "common/fs/path_util.h"
-#include "common/literals.h"
-#include <ranges>
-#include "common/settings.h"
-#include "common/settings_enums.h"
+
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -36,6 +30,11 @@
 #include <adrenotools/bcenabler.h>
 #include <android/api-level.h>
 #endif
+
+import common.fs;
+import common.settings;
+import common.container;
+import common;
 
 namespace Vulkan {
 using namespace Common::Literals;
@@ -729,12 +728,16 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     }
 
     // VK_EXT_descriptor_buffer requires VK_KHR_buffer_device_address
-    if (extensions.descriptor_buffer && !features.buffer_device_address.bufferDeviceAddress) {
-        LOG_WARNING(Render_Vulkan, "Descriptor buffer needs buffer device address, disabling.");
-        RemoveExtensionFeature(extensions.descriptor_buffer, features.descriptor_buffer,
-                               VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
+    extensions.buffer_device_address = features.buffer_device_address.bufferDeviceAddress;
+    if (extensions.descriptor_buffer) {
+        if (!Settings::values.enable_descriptor_buffer.GetValue() || !extensions.buffer_device_address) {
+            if (!extensions.buffer_device_address) LOG_WARNING(Render_Vulkan, "Descriptor buffer disabled: buffer device address is not supported.");
+            else LOG_INFO(Render_Vulkan, "Descriptor buffer disabled by setting (enable_descriptor_buffer=false).");
+            RemoveExtensionFeature(extensions.descriptor_buffer, features.descriptor_buffer,
+                VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
+        }
     }
-    if (!extensions.descriptor_buffer) {
+    if (!features.buffer_device_address.bufferDeviceAddress) {
         RemoveExtensionFeature(extensions.buffer_device_address, features.buffer_device_address,
                                VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
     }

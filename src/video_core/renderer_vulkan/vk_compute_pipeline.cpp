@@ -24,7 +24,8 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
+
+import common.settings;
 
 namespace Vulkan {
 
@@ -156,6 +157,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
                                 BufferCache& buffer_cache, TextureCache& texture_cache) {
     guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    buffer_cache.runtime.BeginStorageBufferBindings();
 
     buffer_cache.SetComputeUniformBufferState(info.constant_buffer_mask, &uniform_buffer_sizes);
     buffer_cache.UnbindComputeStorageBuffers();
@@ -310,13 +312,16 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         uses_descriptor_buffer && scheduler.UpdateDescriptorBufferChunk(descriptor_buffer_chunk)};
 
     const bool is_rescaling = !info.texture_descriptors.empty() || !info.image_descriptors.empty();
+    const VkDeviceAddress storage_buffer_table{buffer_cache.runtime.UploadStorageBufferAddresses(
+        uses_large_storage, wants_large_storage)};
 
     // End the render pass before binding. Turnip emits the compute state when it is bound: on Adreno
     // 8xx, a dispatch whose state was emitted before a tiled pass can hang the GPU.
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([this, descriptor_data, is_rescaling, descriptor_buffer_offset,
-                      descriptor_buffer_chunk, bind_descriptor_buffer,
-                      rescaling_data = rescaling.Data()](vk::CommandBuffer cmdbuf) {
+                      storage_buffer_table, descriptor_buffer_chunk, bind_descriptor_buffer,
+                      rescaling_data = rescaling.Data(),
+                      tiling_data = rescaling.TilingData()](vk::CommandBuffer cmdbuf) {
         if (bind_descriptor_buffer) {
             const VkDescriptorBufferBindingInfoEXT binding_info{
                 descriptor_buffer_ring.BindingInfo(descriptor_buffer_chunk)};
@@ -326,6 +331,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             return;
         }
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
+        cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                             Shader::Backend::SPIRV::STORAGE_BUFFER_TABLE_OFFSET,
+                             sizeof(storage_buffer_table), &storage_buffer_table);
         if (!descriptor_set_layout) {
             return;
         }
@@ -333,6 +341,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT,
                                  RESCALING_LAYOUT_WORDS_OFFSET, sizeof(rescaling_data),
                                  rescaling_data.data());
+            cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                                 Shader::Backend::SPIRV::TEXTURE_TILING_OFFSET, sizeof(tiling_data),
+                                 tiling_data.data());
         }
         if (uses_descriptor_buffer) {
             const u32 buffer_index{};

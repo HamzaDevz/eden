@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include "core/core.h"
@@ -16,15 +17,12 @@
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
 #include "core/internal_network/wifi_scanner.h"
-#include "network/network.h"
 
 #include <atomic>
 #include <chrono>
 #include <mutex>
 #include <optional>
 #include <thread>
-#include "common/container/unordered_map.h"
-#include <common/settings.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -37,6 +35,10 @@
 #pragma comment(lib, "wlanapi.lib")
 #endif
 #endif
+
+import common.settings;
+import common.container;
+import network;
 
 namespace {
 

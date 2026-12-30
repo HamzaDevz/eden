@@ -11,12 +11,13 @@
 #include <set>
 #include <span>
 #include <string>
-#include "common/container/unordered_map.h"
 #include <vector>
 
-#include "common/common_types.h"
 #include "common/logging.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+
+import common.types;
+import common.container;
 
 VK_DEFINE_HANDLE(VmaAllocator)
 
@@ -351,6 +352,11 @@ public:
         return properties.properties.limits.maxStorageBufferRange;
     }
 
+    u32 GetMaxDrawIndirectCount() const {
+        return extensions.draw_indirect_count ? properties.properties.limits.maxDrawIndirectCount
+                                              : 0;
+    }
+
     std::array<u32, 3> GetMaxComputeWorkGroupCount() const {
         const auto& count = properties.properties.limits.maxComputeWorkGroupCount;
         return {count[0], count[1], count[2]};
@@ -362,6 +368,7 @@ public:
     }
 
 #define FN_MAX_LIMIT_LIST \
+    FN_MAX_LIMIT_ELEM(ImageDimension2D) \
     FN_MAX_LIMIT_ELEM(ComputeSharedMemorySize) \
     FN_MAX_LIMIT_ELEM(PerStageDescriptorSampledImages) \
     FN_MAX_LIMIT_ELEM(PerStageResources) \

@@ -12,11 +12,10 @@
 #include <openssl/evp.h>
 #include <openssl/core_names.h>
 
-#include "common/fs/file.h"
-#include "common/fs/fs.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "core/hle/service/nfc/common/amiibo_crypto.h"
+
+import common.fs;
 
 namespace Service::NFP::AmiiboCrypto {
 
@@ -269,6 +268,7 @@ void Cipher(const DerivedKeys& keys, const NTAG215File& in_data, NTAG215File& ou
 
     out_data.constant_value = in_data.constant_value;
     out_data.write_counter = in_data.write_counter;
+    out_data.amiibo_version = in_data.amiibo_version;
 
     out_data.model_info = in_data.model_info;
     out_data.keygen_salt = in_data.keygen_salt;

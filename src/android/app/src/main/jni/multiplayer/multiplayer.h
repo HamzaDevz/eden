@@ -5,14 +5,15 @@
 
 #include <string>
 #include <vector>
+#include <memory>
 
-#include <common/common_types.h>
-#include <network/network.h>
-#include <network/announce_multiplayer_session.h>
+#include <jni.h>
+
+import network;
+import common.types;
 
 namespace Core {
     class System;
-    class AnnounceMultiplayerSession;
 }
 
 enum class NetPlayStatus : s32 {

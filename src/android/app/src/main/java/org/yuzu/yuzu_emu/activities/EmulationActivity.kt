@@ -112,6 +112,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     private val actionUnmute = "ACTION_EMULATOR_UNMUTE"
 
     private val emulationViewModel: EmulationViewModel by viewModels()
+    private val consumedStartDevices = mutableSetOf<Int>()
 
     private var foregroundService: Intent? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -520,6 +521,29 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             return true
         }
 
+        if (isControllerInput && event.keyCode == KeyEvent.KEYCODE_BUTTON_START) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                consumedStartDevices.remove(event.deviceId)
+            }
+            if (consumedStartDevices.contains(event.deviceId)) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    consumedStartDevices.remove(event.deviceId)
+                }
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val navHostFragment =
+                    supportFragmentManager.findFragmentById(R.id.fragment_container) as? NavHostFragment
+                val emulationFragment =
+                    navHostFragment?.childFragmentManager?.primaryNavigationFragment as? EmulationFragment
+                if (emulationFragment?.onControllerStartPressed() == true) {
+                    consumedStartDevices.add(event.deviceId)
+                    notifyControllerInput()
+                    return true
+                }
+            }
+        }
+
         if (emulationViewModel.drawerOpen.value) {
             return super.dispatchKeyEvent(event)
         }
@@ -619,6 +643,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     }
 
     override fun onInputDeviceRemoved(deviceId: Int) {
+        consumedStartDevices.remove(deviceId)
         InputHandler.updateControllerData()
         InputHandler.refreshPlayers()
         notifyPhysicalControllerState()

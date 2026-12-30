@@ -12,20 +12,20 @@
 #include <utility>
 
 #include "common/assert.h"
-#include "common/cityhash.h"
-#include "common/common_types.h"
-#include "common/div_ceil.h"
-#include "common/fs/fs.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "common/settings.h"
-#include <ranges>
+
 #include "shader_recompiler/environment.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/memory_manager.h"
 #include "video_core/shader_environment.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/textures/texture.h"
+
+import common.hash;
+import common.types;
+import common.fs;
+import common.settings;
+import common;
 
 namespace VideoCommon {
 
@@ -352,8 +352,7 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
     local_memory_size = static_cast<u32>(local_size) + sph.common3.shader_local_memory_crs_size;
     texture_bound = maxwell3d->regs.bindless_texture_const_buffer_slot;
     is_proprietary_driver = texture_bound == 2;
-    has_hle_engine_state =
-        maxwell3d->engine_state == Tegra::Engines::Maxwell3D::EngineHint::OnHLEMacro;
+    has_hle_engine_state = maxwell3d->engine_state != Tegra::Engines::Maxwell3D::EngineHint::None;
 }
 
 u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
@@ -370,6 +369,11 @@ u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
 std::optional<Shader::ReplaceConstant> GraphicsEnvironment::GetReplaceConstBuffer(u32 bank,
                                                                                   u32 offset) {
     if (!has_hle_engine_state) {
+        return std::nullopt;
+    }
+    if ((maxwell3d->engine_state == Tegra::Engines::Maxwell3D::EngineHint::OnHLEMultiDrawArrays ||
+         maxwell3d->engine_state == Tegra::Engines::Maxwell3D::EngineHint::OnHLEMultiDrawIndexed) &&
+        stage_index != 0) {
         return std::nullopt;
     }
     const u64 key = (static_cast<u64>(bank) << 32) | static_cast<u64>(offset);

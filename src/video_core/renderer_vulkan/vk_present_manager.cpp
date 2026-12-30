@@ -4,10 +4,9 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/settings.h"
-#include "common/thread.h"
-#include "common/frontend/emu_window.h"
 #include "common/trace.h"
+#include <algorithm>
+
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
@@ -18,8 +17,11 @@
 #include "video_core/vulkan_common/vulkan_surface.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
-namespace Vulkan {
+import common.thread;
+import common.settings;
+import common.frontend;
 
+namespace Vulkan {
 
 namespace {
 

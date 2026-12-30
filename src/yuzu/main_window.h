@@ -26,12 +26,7 @@
 #include <QTranslator>
 #include <qaction.h>
 
-#include "common/common_types.h"
-#include "common/settings_enums.h"
-#include "common/settings_input.h"
-#include "frontend_common/content_manager.h"
 #include "input_common/drivers/tas_input.h"
-#include "qt_common/config/qt_config.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
@@ -47,8 +42,19 @@
 #ifdef ENABLE_UPDATE_CHECKER
 #include <QFuture>
 #include <QFutureWatcher>
-#include "common/net/net.h"
 #endif
+
+#include "qt_common/config/qt_config.h"
+
+#ifdef ENABLE_UPDATE_CHECKER
+import common.net;
+#endif
+
+import common.uuid;
+import common.types;
+import common.settings;
+
+import frontend.content;
 
 class QtConfig;
 class EmuThread;
@@ -469,6 +475,7 @@ private:
     bool SelectRomFSDumpTarget(const FileSys::ContentProvider&, u64 program_id,
                                u64* selected_title_id, u8* selected_content_record_type);
     ContentManager::InstallResult InstallNCA(const QString& filename);
+    void UpdateBootGameTitle(const QString& filename, u64 title_id);
     void UpdateWindowTitle(std::string_view title_name = {}, std::string_view title_version = {},
                            std::string_view gpu_vendor = {});
     void OnApplicationChanged(u64 program_id);

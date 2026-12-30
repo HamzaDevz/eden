@@ -14,6 +14,8 @@
 
 #include "core/arm/arm_interface.h"
 
+import common;
+
 namespace Kernel {
 class KernelCore;
 } // namespace Kernel

@@ -6,15 +6,11 @@
 
 #include <algorithm>
 #include <array>
-
-#include "common/common_types.h"
-#include "common/fs/file.h"
-#include "common/fs/path_util.h"
-#include "common/logging.h"
+#include <filesystem>
 #include <ranges>
+
+#include "common/logging.h"
 #include "common/stb.h"
-#include "common/string_util.h"
-#include "common/swap.h"
 #include "core/constants.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -28,6 +24,11 @@
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/server_manager.h"
 #include "core/loader/loader.h"
+
+import common.uuid;
+import common.types;
+import common.fs;
+import common;
 
 namespace Service::Account {
 
@@ -1137,6 +1138,16 @@ void Module::Interface::ListOpenContextStoredUsers(HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
 }
 
+void Module::Interface::LoadOpenContext(HLERequestContext& ctx) {
+    IPC::RequestParser rp{ctx};
+    const auto user_id = rp.PopRaw<Common::UUID>();
+    LOG_WARNING(Service_ACC, "(STUBBED) called, user_id={}", user_id.FormattedString());
+
+    IPC::ResponseBuilder rb{ctx, 2, 0, 1};
+    rb.Push(ResultSuccess);
+    rb.PushIpcInterface<IManagerForApplication>(ctx, system, profile_manager);
+}
+
 void Module::Interface::StoreSaveDataThumbnailApplication(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};
     const auto uuid = rp.PopRaw<Common::UUID>();
@@ -1378,7 +1389,7 @@ public:
             {110, &ACC_U0::StoreSaveDataThumbnailApplication, "StoreSaveDataThumbnail"},
             {111, nullptr, "ClearSaveDataThumbnail"},
             {120, nullptr, "CreateGuestLoginRequest"},
-            {130, nullptr, "LoadOpenContext"}, // 5.0.0+
+            {130, &ACC_U0::LoadOpenContext, "LoadOpenContext"}, // 5.0.0+
             {131, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"}, // 6.0.0+
             {140, &ACC_U0::InitializeApplicationInfoRestricted, "InitializeApplicationInfoRestricted"}, // 6.0.0+
             {141, &ACC_U0::ListQualifiedUsers, "ListQualifiedUsers"}, // 6.0.0+

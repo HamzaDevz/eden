@@ -5,16 +5,24 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+module;
+
+#include <string>
+#include <optional>
+
 #ifdef NIGHTLY_BUILD
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
 #endif
 
-#include "common/net/net.h"
-#include "common/scm_rev.h"
-#include "update_checker.h"
-
 #include "common/logging.h"
+
+import common.net;
+import common.scm;
+
+module frontend;
+
+import :update;
 
 std::optional<Common::Net::Release> UpdateChecker::GetUpdate() {
     const auto latest = Common::Net::GetLatestRelease();

@@ -9,7 +9,6 @@
 #include <mutex>
 #include <regex>
 #include <string>
-#include "common/settings_enums.h"
 #include "core/launch_params.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -20,9 +19,6 @@
 #include <format>
 
 #include "common/logging.h"
-#include "common/scm_rev.h"
-#include "common/settings.h"
-#include "common/string_util.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
@@ -32,10 +28,8 @@
 #include "core/hle/service/am/applet_manager.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/loader/loader.h"
-#include "frontend_common/config.h"
 #include "input_common/drivers/tas_input.h"
 #include "input_common/main.h"
-#include "network/network.h"
 #include "sdl_config.h"
 #include "video_core/gpu.h"
 #include "video_core/rasterizer_interface.h"
@@ -51,8 +45,15 @@
 // windows.h needs to be included before shellapi.h
 #include <windows.h>
 #include <shellapi.h>
-#include "common/windows/timer_resolution.h"
+import common.windows;
 #endif
+
+import common;
+import common.settings;
+import common.scm;
+
+import network;
+import frontend;
 
 #ifdef _WIN32
 extern "C" {

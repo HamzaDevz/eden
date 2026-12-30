@@ -12,7 +12,6 @@
 #include <vector>
 #include <queue>
 
-#include "common/settings.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -22,6 +21,8 @@
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
+
+import common.settings;
 
 namespace Shader::Maxwell {
 namespace {
@@ -90,8 +91,23 @@ void CollectInterpolationInfo(Environment& env, IR::Program& program) {
     }
 }
 
+void AddPointerWindowStorageBuffers(IR::Program& program) {
+    if (!program.info.uses_pointer_windows) {
+        return;
+    }
+    for (u32 window = 0; window < NUM_POINTER_WINDOWS; ++window) {
+        program.info.storage_buffers_descriptors.push_back({
+            .cbuf_index = 0,
+            .cbuf_offset = window,
+            .count = 1,
+            .is_written = program.info.stores_global_memory,
+            .is_pointer_window = true,
+        });
+    }
+}
+
 void AddNVNStorageBuffers(IR::Program& program) {
-    if (!program.info.uses_global_memory) {
+    if (!program.info.uses_global_memory || !program.info.uses_nvn_global_memory) {
         return;
     }
     const u32 driver_cbuf{0};
@@ -410,6 +426,7 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
 
     CollectInterpolationInfo(env, program);
     AddNVNStorageBuffers(program);
+    AddPointerWindowStorageBuffers(program);
     return program;
 }
 
@@ -443,6 +460,7 @@ IR::Program MergeDualVertexPrograms(IR::Program& vertex_a, IR::Program& vertex_b
         Optimization::VerificationPass(result);
     }
     Optimization::CollectShaderInfoPass(env_vertex_b, result);
+    AddNVNStorageBuffers(result);
     return result;
 }
 

@@ -7,7 +7,7 @@
 #include <memory>
 #include <string>
 
-#include "common/common_types.h"
+import common.types;
 
 namespace Core {
 class System;

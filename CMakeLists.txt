@@ -32,6 +32,7 @@ include(UseCcache)
 include(CMakeDependentOption)
 include(CTest)
 include(CPMUtil)
+include(ModulePCH)
 
 if (NOT DEFINED ARCHITECTURE)
     message(FATAL_ERROR "Architecture didn't make it out of scope, did you delete DetectArchitecture.cmake?")
@@ -87,6 +88,11 @@ cmake_dependent_option(YUZU_USE_QT_WEB_ENGINE "Use QtWebEngine for web applet im
 set(YUZU_QT_MIRROR "" CACHE STRING "What mirror to use for downloading the bundled Qt libraries")
 cmake_dependent_option(YUZU_USE_BUNDLED_QT "Download bundled Qt binaries" "${MSVC}" "ENABLE_QT" OFF)
 
+# CMake <4.5 doesn't mark moc targets as scannable
+if (ENABLE_QT AND CMAKE_VERSION VERSION_LESS 4.5)
+    message(FATAL_ERROR "Enabling Qt requires CMake 4.5.0+, you are on ${CMAKE_VERSION}. Please update CMake or disable Qt.")
+endif()
+
 option(ENABLE_DEBUG_TOOLS "Enable debugging tools (maxwell disassembler, SPIRV translator, etc)" OFF)
 option(ENABLE_WERROR "Enable -Werror diagnostics" ON)
 
@@ -141,6 +147,9 @@ if (YUZU_STATIC_BUILD)
         set(YUZU_USE_BUNDLED_FFMPEG ON)
         set(YUZU_USE_BUNDLED_SDL3 ON)
         set(YUZU_USE_BUNDLED_OPENSSL ON)
+
+        # broken, idk why
+        set(lz4_FORCE_BUNDLED ON)
     elseif(APPLE)
         set(YUZU_USE_BUNDLED_FFMPEG ON)
         set(YUZU_USE_BUNDLED_SDL3 ON)
@@ -597,7 +606,7 @@ if (ENABLE_QT)
         list(APPEND CMAKE_PREFIX_PATH "${Qt6_DIR}")
     endif()
 
-    find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
+    find_package(Qt6 6.6 REQUIRED COMPONENTS Core)
 
     if (NOT DEFINED QT_TARGET_PATH)
         get_target_property(qtcore_path Qt6::Core LOCATION_Release)

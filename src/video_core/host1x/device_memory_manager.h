@@ -15,19 +15,16 @@
 #include <vector>
 #include <span>
 
-#include "common/common_types.h"
-#include "common/guest_memory_access.h"
-#include "common/range_mutex.h"
-#include "common/scratch_buffer.h"
-#include "common/sparse_large_vector.h"
+import common.memory;
+import common.range;
+import common.types;
+import common;
 
 namespace Core {
 
 constexpr size_t DEVICE_PAGEBITS = 12ULL;
 constexpr size_t DEVICE_PAGESIZE = 1ULL << DEVICE_PAGEBITS;
 constexpr size_t DEVICE_PAGEMASK = DEVICE_PAGESIZE - 1ULL;
-
-
 
 template <typename DTraits>
 struct DeviceMemoryManagerAllocator;
@@ -122,6 +119,8 @@ public:
 
     // New batch API to update multiple ranges with a single lock acquisition.
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
+
+    void UpdatePagesReadProtectCount(DAddr addr, size_t size, s32 delta);
 
 private:
     struct TranslationEntry {
@@ -231,6 +230,7 @@ private:
         (1ULL << (device_virtual_bits - page_bits)) / subentries;
     using CachedPages = std::array<CounterEntry, num_counter_entries>;
     std::unique_ptr<CachedPages> cached_pages;
+    std::unique_ptr<CachedPages> read_protect_pages;
     Common::RangeMutex counter_guard;
     std::mutex mapping_guard;
 

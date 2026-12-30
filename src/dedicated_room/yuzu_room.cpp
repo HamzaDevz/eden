@@ -23,18 +23,8 @@
 #endif
 
 #include <openssl/evp.h>
-#include "common/common_types.h"
-#include "common/fs/file.h"
-#include "common/fs/fs.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "common/scm_rev.h"
-#include "common/settings.h"
-#include "common/string_util.h"
 #include "core/core.h"
-#include "network/announce_multiplayer_session.h"
-#include "network/network.h"
-#include "network/room.h"
 
 #ifdef ENABLE_WEB_SERVICE
 import web_service;
@@ -47,6 +37,13 @@ import web_service;
 #endif
 
 #include "yuzu_room.h"
+
+import common.types;
+import common.fs;
+import common;
+import common.settings;
+import common.scm;
+import network;
 
 static void PrintHelp(const char* argv0) {
     LOG_INFO(Network,

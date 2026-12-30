@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <optional>
+#include <algorithm>
 
 #include <boost/container/small_vector.hpp>
 
@@ -12,9 +13,10 @@
 #include "core/hle/service/nvnflinger/buffer_item.h"
 #include "core/hle/service/nvnflinger/buffer_item_consumer.h"
 #include "core/hle/service/nvnflinger/hardware_composer.h"
-#include "common/nvnflinger/hwc_layer.h"
 #include "core/hle/service/nvnflinger/ui/graphic_buffer.h"
 #include "common/trace.h"
+
+import common.nvnflinger;
 
 namespace Service::Nvnflinger {
 

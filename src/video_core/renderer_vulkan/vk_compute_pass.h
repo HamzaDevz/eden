@@ -12,7 +12,6 @@
 
 #include <boost/container/small_vector.hpp>
 
-#include "common/common_types.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
@@ -20,6 +19,8 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/texture_cache/accelerated_swizzle.h"
+
+import common.types;
 
 namespace VideoCommon {
 struct SwizzleParameters;
@@ -104,6 +105,19 @@ public:
 private:
     Scheduler& scheduler;
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
+};
+
+class DrawIndirectCountPass final : public ComputePass {
+public:
+    explicit DrawIndirectCountPass(const Device& device_, Scheduler& scheduler_,
+                                   DescriptorPool& descriptor_pool_,
+                                   ComputePassDescriptorQueue& descriptor_queue_);
+    void Run(VkBuffer count, u32 count_offset, VkBuffer records, u32 record_offset, VkBuffer output,
+             VkBuffer draw_id, u32 draw_id_offset, u32 first, u32 end, u32 stride, bool indexed);
+
+private:
+    Scheduler& scheduler;
+    ComputePassDescriptorQueue& descriptor_queue;
 };
 
 class QueriesPrefixScanPass final : public ComputePass {

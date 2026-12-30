@@ -1,9 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+module;
+
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <iomanip>
 #include <mutex>
@@ -12,11 +16,24 @@
 #include <shared_mutex>
 #include <sstream>
 #include <thread>
-#include "common/polyfill_thread.h"
+#include <format>
+#include <cstring>
+
 #include "common/logging.h"
+
+// broken GCC workaround(?)
+#if defined(__MINGW32__) && defined(ARCHITECTURE_x86_64)
+#include <immintrin.h>
+#endif
+
 #include "enet/enet.h"
-#include "network/packet.h"
-#include "network/room.h"
+
+module network;
+
+import common.types;
+
+import :room;
+import :packet;
 
 namespace Network {
 

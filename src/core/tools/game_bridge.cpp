@@ -53,18 +53,19 @@
 #include <boost/asio.hpp>
 
 #include "common/logging.h"
-#include "common/thread.h"
 #include "core/arm/symbols.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/loader/loader.h"
 #include "core/memory.h"
 #include "core/tools/game_bridge.h"
-#include "common/settings.h"
-#include "common/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
+
+import common.frontend;
+import common.settings;
+import common.thread;
 
 namespace Tools {
 namespace {

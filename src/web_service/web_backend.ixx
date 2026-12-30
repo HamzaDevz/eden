@@ -9,9 +9,9 @@ module;
 #include <memory>
 #include <string>
 
-#include "common/web_result.h"
-
 export module web_service:backend;
+
+import network;
 
 export namespace WebService {
 

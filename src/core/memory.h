@@ -13,16 +13,11 @@
 #include <string>
 #include <vector>
 
-#include "common/guest_memory_access.h"
-#include "common/scratch_buffer.h"
-#include "common/typed_address.h"
-#include "common/guest_memory.h"
 #include "common/result.h"
 
-namespace Common {
-enum class MemoryPermission : u32;
-struct PageTable;
-} // namespace Common
+import common.memory;
+import common.types;
+import common;
 
 namespace Core {
 class System;
@@ -478,6 +473,8 @@ public:
      *               marked as cached or uncached.
      */
     void RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, bool cached) override;
+
+    void RasterizerSetReadProtect(Common::ProcessAddress vaddr, u64 size, bool protect) override;
 
     /**
      * Marks each page within the specified address range as debug or non-debug.

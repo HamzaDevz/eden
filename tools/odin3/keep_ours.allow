@@ -1,2 +1,16 @@
 src/audio_core/sink/sink_stream.cpp: perdu   last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
 src/core/tools/game_bridge.cpp: perdu   #include "core/frontend/framebuffer_layout.h"
+src/core/file_sys/vfs/vfs_read_cache.cpp: perdu   #include "common/fs/fs_android.h"
+src/core/file_sys/vfs/vfs_read_cache.cpp: perdu   #include "common/fs/path_util.h"
+src/core/file_sys/vfs/vfs_read_cache.cpp: perdu   #include "common/thread.h"
+src/core/file_sys/vfs/vfs_read_cache.h: perdu   #include "common/common_types.h"
+src/core/tools/game_bridge.cpp: perdu   #include "common/thread.h"
+src/core/tools/game_bridge.cpp: perdu   #include "common/settings.h"
+src/core/tools/game_bridge.cpp: perdu   #include "common/frontend/framebuffer_layout.h"
+src/core/tools/game_bridge.h: perdu   #include "common/common_types.h"
+src/video_core/renderer_vulkan/vk_pipeline_cache.h: perdu   #include "common/container/unordered_set.h"
+src/shader_recompiler/backend/spirv/spirv_emit_context.cpp: perdu   const Id ssbo_size_pointer{OpAccessChain(
+src/shader_recompiler/backend/spirv/spirv_emit_context.cpp: perdu   uniform_types.U32, cbufs[ssbo.cbuf_index].U32, zero, ssbo_size_cbuf_offset)};
+src/shader_recompiler/backend/spirv/spirv_emit_context.cpp: perdu   unaligned_addr =
+src/shader_recompiler/backend/spirv/spirv_emit_context.cpp: perdu   OpBitcast(U64, OpCompositeConstruct(U32[2], cbuf_word(ssbo.cbuf_index, word),
+src/shader_recompiler/backend/spirv/spirv_emit_context.cpp: perdu   const Id ssbo_size{OpUConvert(U64, ssbo_size_word)};

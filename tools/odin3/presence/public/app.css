@@ -147,3 +147,4 @@ dialog button.quiet { margin-top: .6rem; }
   dialog[open] { animation: rise .25s ease-out; }
   @keyframes rise { from { transform: translateY(3rem); opacity: 0; } }
 }
+.what button.main { margin-top: 1rem; }

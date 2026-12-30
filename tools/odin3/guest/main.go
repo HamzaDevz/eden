@@ -523,13 +523,26 @@ func main() {
 	address := flag.String("address", "127.0.0.1:8090", "where to listen")
 	local := flag.Bool("local", false, "write a link for this machine only, without a tunnel")
 	keep := flag.Bool("keep", false, "answer the link already given, its tunnel still being open")
+	foreground := flag.String("foreground", "", "stop when this game is no longer in front")
+	group := flag.String("group", "", "Qui joue origin, console authorization on stdin")
 	flag.Parse()
+	if *group != "" {
+		dropPrivileges()
+		if *foreground != "" {
+			go watchGame(*foreground)
+		}
+	}
 
 	api, err := newAPI()
 	if err != nil {
 		log.Fatal(err)
 	}
 	s := &server{api: api, jar: filepath.Join(*directory, "scrcpy-server.jar"), token: rand.Text()}
+	if *group != "" {
+		go s.watchPad()
+		s.group(*group)
+		return
+	}
 	http.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

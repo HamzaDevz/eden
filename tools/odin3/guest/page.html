@@ -15,7 +15,7 @@
   #pad.ok { color: #7be495 }
   button { font: 600 22px system-ui, sans-serif; padding: 16px 44px; border: 0; border-radius: 14px;
     background: #e60012; color: #fff; cursor: pointer }
-  .playing h1, .playing button, .playing #keys { display: none }
+  .playing a, .playing h1, .playing button, .playing #keys { display: none }
   .playing p { background: #000a; padding: 8px 16px; border-radius: 10px }
   p:empty { display: none }
   #keys { font-size: 15px; opacity: .7 }
@@ -33,7 +33,44 @@
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const token = location.hash.slice(1);
+const group = location.pathname.startsWith('/g/');
+const room = location.pathname.split('/')[2];
+const token = group ? localStorage.getItem('token-' + room) : location.hash.slice(1);
+if (group) {
+  const back = document.createElement('a');
+  back.href = '/g/' + room;
+  back.textContent = 'Retour à Qui joue';
+  back.style.color = 'inherit';
+  $('panel').append(back);
+}
+if (group && !token) location.replace('/g/' + room);
+const openLine = () => new WebSocket(location.origin.replace('http', 'ws') + '/api/play', ['play', token]);
+let signal, retryTimer;
+function ended(code) {
+  if (![4404, 4409, 4403].includes(code)) return false;
+  joined = false;
+  clearTimeout(retryTimer);
+  $('panel').className = '';
+  $('status').textContent = code === 4409 ? 'La place est déjà prise.' : 'Partie indisponible. Retourne dans Qui joue pour vérifier.';
+  $('join').textContent = 'Retour à Qui joue';
+  $('join').onclick = () => location.replace('/g/' + room);
+  return true;
+}
+function offer(sdp) {
+  return new Promise((resolve, reject) => {
+    const ws = signal = openLine();
+    const timeout = setTimeout(() => ws.close(), 12000);
+    ws.onopen = () => ws.send(sdp);
+    ws.onmessage = ({ data }) => { clearTimeout(timeout); resolve(data); };
+    ws.onclose = ({ code }) => {
+      clearTimeout(timeout);
+      if (ws !== signal) return;
+      signal = undefined;
+      if (!ended(code)) retry();
+      reject(new Error('Disconnected'));
+    };
+  });
+}
 const video = $('video');
 let conn, channel, socket, direct = true, joined = false, lastPad, wakeLock;
 
@@ -126,6 +163,8 @@ video.onpause = () => {
 };
 
 async function connect() {
+  if (!joined) return;
+  if (direct) { signal?.close(); signal = undefined; }
   conn?.close();
   socket?.close();
   conn = channel = socket = undefined;
@@ -163,14 +202,20 @@ async function connect() {
     pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && done();
     setTimeout(done, 2000);
   });
-  const answer = await fetch('/join', { method: 'POST', body: pc.localDescription.sdp,
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/sdp' } });
-  if (answer.status === 403) {
-    $('status').textContent = 'Ce lien n’est plus bon, demandes-en un nouveau.';
-    return;
+  if (group) {
+    const sdp = await offer(pc.localDescription.sdp);
+    if (pc !== conn) return;
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+  } else {
+    const answer = await fetch('/join', { method: 'POST', body: pc.localDescription.sdp,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/sdp' } });
+    if (answer.status === 403) {
+      $('status').textContent = 'Ce lien n’est plus bon, demandes-en un nouveau.';
+      return;
+    }
+    if (!answer.ok) throw new Error(answer.status);
+    await pc.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
   }
-  if (!answer.ok) throw new Error(answer.status);
-  await pc.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
   // A direct connection takes a second or two. Some networks, 5G above all, never let it through
   setTimeout(() => {
     if (pc !== conn || pc.connectionState === 'connected' || !('VideoDecoder' in window)) return;
@@ -271,7 +316,8 @@ function openSpeaker() {
 let lost = 'first', heardAt = 0;
 function connectThroughTunnel() {
   const screen = $('screen'), context = screen.getContext('2d', { alpha: false, desynchronized: true });
-  const ws = socket = new WebSocket(location.origin.replace('http', 'ws') + '/tunnel');
+  const ws = socket = group ? (signal || openLine()) : new WebSocket(location.origin.replace('http', 'ws') + '/tunnel');
+  signal = undefined;
   ws.binaryType = 'arraybuffer';
   sent = '';
   heardAt = performance.now() + 5000; // the time to connect
@@ -300,9 +346,10 @@ function connectThroughTunnel() {
   });
   if (listener) listener.configure(OPUS);
   ws.onopen = () => {
-    ws.send([token, listener ? 'opus' : 'raw', lost].join(' '));
+    ws.send([group ? 'relay' : token, listener ? 'opus' : 'raw', lost].join(' '));
     setTimeout(() => { if (ws === socket) tellSound(); }, 5000);
   };
+  if (ws.readyState === 1) ws.onopen();
   ws.onmessage = ({ data }) => {
     if (ws !== socket) return;
     heardAt = performance.now();
@@ -337,6 +384,7 @@ function connectThroughTunnel() {
     if (ws !== socket) return;
     lost = [code, reason, document.hidden ? 'hidden' : '', navigator.onLine ? '' : 'offline',
       Math.round(performance.now() - heardAt) + 'ms'].filter(Boolean).join(' ');
+    if (group && ended(code)) return;
     if (code === 4403) $('status').textContent = 'Ce lien n’est plus bon, demandes-en un nouveau.';
     else retry();
   };
@@ -354,10 +402,12 @@ setInterval(() => {
 
 let tries = 0;
 function retry() {
+  if (!joined) return;
+  clearTimeout(retryTimer);
   $('status').textContent = ++tries > 3
     ? 'Toujours pas de connexion : essaie un autre réseau, ou un navigateur à jour.'
     : 'Connexion perdue, nouvel essai…';
-  setTimeout(() => connect().catch(retry), tries > 1 ? 2000 : 300);
+  retryTimer = setTimeout(() => connect().catch(retry), tries > 1 ? 2000 : 300);
 }
 
 const lockScreen = async () => {
@@ -395,6 +445,6 @@ $('join').onclick = () => {
   connect().catch(retry);
 };
 addEventListener('beforeunload', e => { if (joined) e.preventDefault(); });
-addEventListener('pagehide', () => { conn?.close(); socket?.close(4001, 'page closed'); });
+addEventListener('pagehide', () => { joined = false; signal?.close(); conn?.close(); socket?.close(4001, 'page closed'); });
 </script>
 </html>

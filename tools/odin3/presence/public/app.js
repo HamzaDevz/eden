@@ -148,7 +148,7 @@ function drawStage() {
 	const playing = state.people.filter((p) => p.game);
 	const last = state.recent[0];
 	const shown = playing.length ? playing : last ? [last] : [];
-	const wanted = JSON.stringify(shown.map((p) => [playing.length, p.id, p.game, p.cover, p.scene]));
+	const wanted = JSON.stringify(shown.map((p) => [playing.length, p.id, p.game, p.cover, p.scene, p.joinable]));
 	if (staged !== wanted) {
 		staged = wanted;
 		$("stage").replaceChildren(...shown.map((p) => {
@@ -159,7 +159,9 @@ function drawStage() {
 				(p.scene || p.cover) && make("img", { className: `scene${p.scene ? "" : " far"}`, src: art(p.scene ?? p.cover), alt: "" }),
 				make("div", { className: "what" }, cover, make("div", {},
 					make("h1", { textContent: title, className: title.length > 20 ? "long" : "" }),
-					make("p"))));
+					make("p"), playing.length && p.console ? make("button", {
+						className: "main", disabled: !p.joinable, textContent: p.joinable ? "Rejoindre la partie" : "Place indisponible", onclick: () => location.assign(`/g/${room}/play`),
+					}) : null)));
 			article.style.setProperty("--own", hueOf(p.game));
 			Promise.resolve(look(p)).then(({ focus }) => article.style.setProperty("--focus", `${focus}%`));
 			return article;

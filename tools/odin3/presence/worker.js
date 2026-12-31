@@ -21,6 +21,7 @@
 //   POST /api/people      everyone, their devices and the requests
 //   POST /api/owner       {id} of the person who accepts the others
 //   POST /api/console     {name} -> {token} for a shared console
+import playPage from "../guest/page.html";
 import { DurableObject } from "cloudflare:workers";
 import { newKeys, send } from "./push.js";
 import { due, next, online, report } from "./rules.js";
@@ -54,6 +55,12 @@ export default {
 				display: "standalone", background_color: HUE, theme_color: HUE,
 				icons: [192, 512].map((n) => ({ src: `/icon-${n}.png`, sizes: `${n}x${n}`, type: "image/png", purpose: "any maskable" })),
 			});
+		}
+		if (root === "g" && file === "play") {
+			return new Response(playPage, { headers: {
+				"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+				"Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex",
+			} });
 		}
 		if (root === "g") {
 			const page = new Response((await env.ASSETS.fetch(new URL("/", url))).body, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } });
@@ -106,6 +113,7 @@ export class Group extends DurableObject {
 	async fetch(request) {
 		const url = new URL(request.url);
 		const path = url.pathname.slice("/api/".length);
+		if (path === "host" || path === "play") return this.play(request, path);
 		if (path === "live") return this.live(request);
 		if (request.method === "GET" && path.startsWith("art/")) return this.picture(path.slice(4));
 		if (request.method !== "POST") return json({ error: "Méthode inconnue" }, 405);
@@ -237,6 +245,7 @@ export class Group extends DurableObject {
 	hangUp(token, code, reason) {
 		for (const socket of this.ctx.getWebSockets()) {
 			if (socket.deserializeAttachment().token !== token || socket.readyState !== WebSocket.OPEN) continue;
+			if (socket.deserializeAttachment().role) { this.endPlay(socket); continue; }
 			socket.send(JSON.stringify({ gone: code }));
 			socket.close(code, reason);
 		}
@@ -308,6 +317,8 @@ export class Group extends DurableObject {
 		const before = JSON.stringify([state.game ?? null, online(state, now)]);
 		const events = report(state, clean(game, 120), clean(system, 60), now);
 		await this.apply(device, state, events);
+		const source = this.line("host");
+		if (!state.game && source?.deserializeAttachment().token === device.token) this.endPlay(source);
 		if (events.length || before !== JSON.stringify([state.game ?? null, true])) this.tell();
 		const alarm = await this.ctx.storage.getAlarm();
 		const at = next(state, now);
@@ -429,7 +440,69 @@ export class Group extends DurableObject {
 		return new Response(null, { status: 101, webSocket: theirs, headers });
 	}
 
+	line(role) {
+		return this.ctx.getWebSockets(role).find(s => s.readyState === WebSocket.OPEN);
+	}
+
+	play(request, role) {
+		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 426 });
+		const host = role === "host";
+		const [protocol, key] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(/, */);
+		const token = host ? request.headers.get("Authorization")?.replace(/^Bearer /, "") : key;
+		const [device] = this.all("SELECT person FROM devices WHERE token = ? AND kind = ?", token ?? "", host ? "console" : "app");
+		if (!device || (!host && (protocol !== "play" || request.headers.get("Origin") !== new URL(request.url).origin))) {
+			return new Response(null, { status: 403 });
+		}
+		const [theirs, ours] = Object.values(new WebSocketPair());
+		const response = new Response(null, { status: 101, webSocket: theirs, headers: host ? {} : { "Sec-WebSocket-Protocol": "play" } });
+		const source = this.line("host");
+		if (host && source) this.endPlay(source);
+		const state = !host && source && this.all("SELECT state FROM devices WHERE token = ? AND kind = 'console'", source.deserializeAttachment().token)[0]?.state;
+		const game = state && JSON.parse(state);
+		const active = game?.game && online(game, Date.now());
+		if (!host && (!active || this.line("play"))) {
+			ours.accept();
+			ours.close(active ? 4409 : 4404, active ? "Place occupée" : "Console indisponible");
+			return response;
+		}
+		const session = host ? random(12) : source.deserializeAttachment().session;
+		this.ctx.acceptWebSocket(ours, [role]);
+		ours.serializeAttachment({ role, token, session, person: device.person, ip: request.headers.get("CF-Connecting-IP") ?? "" });
+		this.tell();
+		return response;
+	}
+
+	endPlay(socket) {
+		const { session } = socket.deserializeAttachment();
+		for (const role of ["host", "play"]) {
+			const peer = this.line(role);
+			if (peer && peer.deserializeAttachment().session === session) peer.close(4000, "Fin de partie");
+		}
+		this.tell(socket);
+	}
+
+	webSocketMessage(socket, message) {
+		const info = socket.deserializeAttachment();
+		if (!info.role) return;
+		const host = info.role === "host";
+		const peer = this.line(host ? "play" : "host");
+		if (!peer || peer.deserializeAttachment().session !== info.session) return;
+		if (!host) {
+			if ((message.byteLength ?? message.length) > 65536) return this.endPlay(socket);
+			if (!info.mode && typeof message === "string" && message.startsWith("v=0")) {
+				info.mode = "direct";
+				message = "offer " + info.ip + "\n" + message;
+			} else if (info.mode !== "relay" && typeof message === "string" && /^relay (opus|raw) /.test(message)) {
+				info.mode = "relay";
+			} else if (info.mode !== "relay" || (typeof message === "string" && !/^(picture|sound)/.test(message))) return;
+			else return peer.send(message);
+			socket.serializeAttachment(info);
+		}
+		peer.send(message);
+	}
+
 	webSocketClose(socket) {
+		if (socket.deserializeAttachment().role) return this.endPlay(socket);
 		this.sql.exec("UPDATE people SET seen = ? WHERE id = (SELECT person FROM devices WHERE token = ?)", Date.now(), socket.deserializeAttachment().token);
 		this.tell(socket);
 	}
@@ -440,7 +513,7 @@ export class Group extends DurableObject {
 
 	// Everything, to every open app: a family is a handful of rows. Who may read is looked up each time, never kept
 	tell(leaving) {
-		const lines = this.ctx.getWebSockets().filter((s) => s !== leaving && s.readyState === WebSocket.OPEN).map((socket) => ({
+		const lines = this.ctx.getWebSockets().filter((s) => !s.deserializeAttachment().role && s !== leaving && s.readyState === WebSocket.OPEN).map((socket) => ({
 			socket, ...this.all(`SELECT token, person, push IS NOT NULL AS push, muted, owner FROM devices JOIN people ON people.id = person
 				WHERE token = ? AND kind = 'app'`, socket.deserializeAttachment().token)[0],
 		})).filter((line) => line.person);
@@ -448,11 +521,12 @@ export class Group extends DurableObject {
 		const now = Date.now();
 		const here = new Set(lines.map((line) => line.person));
 		const devices = this.all("SELECT person, kind, state FROM devices WHERE state IS NOT NULL");
+		const host = this.line("host")?.deserializeAttachment().person;
 		const people = this.all("SELECT * FROM people ORDER BY console DESC, name COLLATE NOCASE").map((p) => {
 			const states = devices.filter((d) => d.person === p.id).map((d) => JSON.parse(d.state));
 			const { game, system, since } = states.find((s) => s.game) ?? {};
 			return {
-				id: p.id, name: p.name, console: !!p.console, seen: p.seen, game, system, since, ...this.art(game),
+				joinable: !!game && host === p.id && !this.line("play"), id: p.id, name: p.name, console: !!p.console, seen: p.seen, game, system, since, ...this.art(game),
 				online: here.has(p.id) || states.some((s) => online(s, now)),
 			};
 		});

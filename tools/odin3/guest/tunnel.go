@@ -139,13 +139,17 @@ func (s *server) tunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.stream(conn, about, r.UserAgent(), read)
+}
+
+func (s *server) stream(conn *websocket.Conn, about, agent string, read func() (websocket.MessageType, []byte, error)) {
 	t := &tunnelled{Conn: conn, server: s, told: time.Now()}
 	g := &guest{conn: t, audioCodec: "raw", video: t.picture, audio: t.sound}
 	if strings.HasPrefix(about, "opus") {
 		g.audioCodec = "opus"
 	}
 	t.guest = g
-	log.Printf("Guest connected through the tunnel: %.200q %.200q", about, r.UserAgent())
+	log.Printf("Guest connected through the tunnel: %.200q %.200q", about, agent)
 	s.admit(g)
 	defer s.leave(g)
 	s.show(g)

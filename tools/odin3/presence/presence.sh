@@ -8,9 +8,10 @@ D=${D:-/data/adb/odin3}
 L=${L:-/data/local/tmp/odin3}
 if [ "$1" = install ]; then
     umask 077
-    for f in presence.sh presence.conf presence.header boot.sh; do
+    for f in presence.sh presence.conf presence.header boot.sh qj-guest; do
         [ -f $L/$f ] && cp $L/$f $D/$f.new && mv -f $D/$f.new $D/$f && rm $L/$f
     done
+    [ ! -f $D/qj-guest ] || chmod 700 $D/qj-guest
     setsid sh $D/presence.sh < /dev/null > /dev/null 2>&1 &
     exit
 fi
@@ -20,6 +21,24 @@ IDLE=1200000 # a game left running with nobody at the pads for 20 min
 old=$(cat $L/presence.pid 2>/dev/null)
 [ -n "$old" ] && grep -q presence.sh /proc/$old/cmdline 2>/dev/null && kill $old
 echo $$ > $L/presence.pid
+
+relay=
+sharing=
+stop_guest() {
+    [ -z "$relay" ] || kill "$relay" 2>/dev/null
+    relay=
+    sharing=
+}
+trap 'stop_guest; exit' TERM INT HUP
+share_game() {
+    [ -x "$D/qj-guest" ] || return
+    if [ -n "$relay" ] && [ "$sharing" = "$1" ] && kill -0 "$relay" 2>/dev/null; then return; fi
+    stop_guest
+    [ -n "$1" ] || return
+    sharing=$1
+    "$D/qj-guest" -group "$URL" -foreground "$sharing" -dir "$L/guest" < "$D/presence.header" > "$D/guest.log" 2>&1 &
+    relay=$!
+}
 
 in_front() {
     power=$(dumpsys power | grep -E 'mWakefulness=|lastUserActivityTime=')
@@ -95,6 +114,7 @@ while :; do
     [ -n "$app" ] && found=$(started_with "$app")
     body=${found%%$NL*}
     [ -n "$body" ] || body='{"game":null}'
+    if [ -n "$found" ]; then share_game "$app"; else share_game ""; fi
     now=$(date +%s)
     if [ "$body" != "$last" ] || [ $((now - sent)) -ge 60 ]; then
         answer=$(curl -fsS -m 10 -H @$D/presence.header -H 'Content-Type: application/json' \

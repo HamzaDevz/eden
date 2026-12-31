@@ -38,11 +38,15 @@ object SafDocuments {
         }
 
     private fun entry(cursor: Cursor, uri: Uri): SafDocumentEntry {
+        // A plain FileProvider (ES-DE's, for instance) returns only the name and size columns
+        fun text(column: String): String =
+            cursor.getColumnIndex(column).takeIf { it >= 0 }?.let { cursor.getString(it) } ?: ""
+
         val sizeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
         return SafDocumentEntry(
             uri.toString(),
-            cursor.getString(1) ?: "",
-            cursor.getString(2) ?: "",
+            text(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            text(DocumentsContract.Document.COLUMN_MIME_TYPE),
             if (sizeColumn < 0 || cursor.isNull(sizeColumn)) -1 else cursor.getLong(sizeColumn)
         )
     }

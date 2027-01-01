@@ -21,6 +21,7 @@
 //   POST /api/people      everyone, their devices and the requests
 //   POST /api/owner       {id} of the person who accepts the others
 //   POST /api/console     {name} -> {token} for a shared console
+import { catalogue, pictures } from "./artwork.js";
 import playPage from "../guest/page.html";
 import { DurableObject } from "cloudflare:workers";
 import { newKeys, send } from "./push.js";
@@ -120,7 +121,12 @@ export class Group extends DurableObject {
 		const token = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
 		const [device] = this.all("SELECT devices.*, owner FROM devices JOIN people ON people.id = person WHERE token = ?", token);
 		const admin = !!this.env.ADMIN && token === this.env.ADMIN;
-		if (path === "art" && device && device.kind !== "app") return this.hang(device, url.searchParams.get("kind"), request);
+		if (path === "art" && admin) {
+			const game = url.searchParams.get("game");
+			if (!this.all("SELECT 1 FROM played WHERE game = ? LIMIT 1", game).length) return json({}, 404);
+			return this.hang(game, url.searchParams.get("kind"), request, true);
+		}
+		if (path === "art" && device && device.kind !== "app") return this.hang(JSON.parse(device.state || "{}").game, url.searchParams.get("kind"), request);
 		let body;
 		try {
 			body = await request.json();
@@ -130,6 +136,11 @@ export class Group extends DurableObject {
 		if (path === "knock" || path === "join") {
 			if (!this.env.KEY || body?.key !== this.env.KEY) return json({ error: "Ce lien n'est plus bon" }, 403);
 			return path === "join" ? this.ask(body, request) : json({});
+		}
+		if (path === "missing" && admin) {
+			return json(this.all("SELECT DISTINCT game, system FROM played")
+				.map(({ game, system }) => ({ game, system, missing: this.missing(game) }))
+				.filter((row) => row.missing.length));
 		}
 		if (["people", "owner", "console"].includes(path)) {
 			if (!admin) return json({ error: "Réservé à deploy.sh" }, 403);
@@ -311,7 +322,7 @@ export class Group extends DurableObject {
 		return json({});
 	}
 
-	async presence(device, { game, system }) {
+	async presence(device, { game, system, titleId }) {
 		const now = Date.now();
 		const state = device.state ? JSON.parse(device.state) : { seen: 0 };
 		const before = JSON.stringify([state.game ?? null, online(state, now)]);
@@ -323,15 +334,52 @@ export class Group extends DurableObject {
 		const alarm = await this.ctx.storage.getAlarm();
 		const at = next(state, now);
 		if (alarm === null || at < alarm) await this.ctx.storage.setAlarm(at);
-		return json({ art: !!state.game && !this.all("SELECT 1 FROM art WHERE game = ?", state.game).length });
+		const missing = this.missing(state.game);
+		// Give the device a head start. Its own uploads always take precedence.
+		if (missing.length) {
+			const { game, system, since } = state;
+			if (now - since >= 3000) this.backfill(game, system, titleId);
+			else this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 3000))
+				.then(() => this.backfill(game, system, titleId)));
+		}
+		return json({ art: missing.length > 0, missing });
 	}
 
-	async hang(device, kind, request) {
-		const { game } = device.state ? JSON.parse(device.state) : {};
+	missing(game) {
+		if (!game) return [];
+		const saved = this.art(game);
+		return ["cover", "scene"].filter((kind) => !saved[kind]);
+	}
+
+	attempts = new Map();
+	backfill(game, system, titleId) {
+		const source = catalogue(game, system, titleId);
+		if (!source) return;
+		const key = JSON.stringify([game, source.cacheKey ?? source.url]);
+		if (Date.now() < this.attempts.get(key)) return;
+		const missing = this.missing(game);
+		if (!missing.length) return;
+		if (this.attempts.size >= 128) this.attempts.delete(this.attempts.keys().next().value);
+		this.attempts.set(key, Date.now() + 3600000);
+		this.ctx.waitUntil(pictures(source, missing, PICTURE).then((images) => {
+			if (!images.some(Boolean)) { console.warn("No matching artwork", system); return; }
+			for (const { kind, type, data } of images.filter(Boolean)) {
+				this.sql.exec("INSERT OR IGNORE INTO art VALUES (?, ?, ?, ?, ?)", random(12), game, kind, type, data);
+			}
+			this.tidy();
+			this.tell();
+		}).catch((error) => {
+			console.warn("Artwork unavailable", system, error.name);
+			this.attempts.set(key, Date.now() + 300000);
+		}));
+	}
+
+	async hang(game, kind, request, fillOnly = false) {
 		const type = request.headers.get("Content-Type");
 		if (!game || !["cover", "scene"].includes(kind) || !/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: "Image refusée" }, 400);
 		if (!(Number(request.headers.get("Content-Length")) <= PICTURE)) return json({ error: "Image trop lourde" }, 413);
 		const data = await request.arrayBuffer();
+		if (fillOnly && this.art(game)[kind]) return json({}, 409);
 		this.sql.exec("INSERT OR REPLACE INTO art VALUES (?, ?, ?, ?, ?)", random(12), game, kind, type, data);
 		this.tidy();
 		this.tell();
@@ -534,6 +582,7 @@ export class Group extends DurableObject {
 		const recent = this.all(`SELECT people.name, people.console, game, system, MAX(end) AS end, SUM(end - start) AS total, COUNT(*) AS times
 			FROM played JOIN people ON people.id = played.person GROUP BY game ORDER BY 5 DESC LIMIT 16`)
 			.map((r) => ({ ...r, ...this.art(r.game) }));
+		for (const r of recent) if (!r.scene || !r.cover) this.backfill(r.game, r.system);
 		const vapid = this.ctx.storage.kv.get("keys").public;
 		const boss = this.all("SELECT id FROM people WHERE owner")[0]?.id;
 		for (const { socket, token, person, push, muted, owner } of lines) {

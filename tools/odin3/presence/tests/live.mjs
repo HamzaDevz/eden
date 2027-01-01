@@ -163,7 +163,7 @@ const [dot, big] = [PNG, Buffer.alloc(2e6)];
 const game = (name) => api("presence", { game: name, system: "Nintendo Switch" }, console_);
 assert.equal((await game(GAME)).art, true);
 assert.deepEqual([(await hang(dot, token)).ok, (await hang(big, console_)).status, (await hang(dot, console_)).ok], [false, 413, true]);
-assert.equal((await game(GAME)).art, false);
+assert.deepEqual((await game(GAME)).missing, ["scene"]);
 await new Promise((r) => setTimeout(r, 300));
 const playing = states.at(-1).people.find((p) => p.name === "Console d'essai");
 assert.equal(playing.game, GAME);

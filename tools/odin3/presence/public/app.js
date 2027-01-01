@@ -142,6 +142,53 @@ function box({ game, cover }, tag = "div") {
 const where = (p) => (p.console ? `Sur ${p.name}` : p.name);
 const PAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 7h9A4.5 4.5 0 0 1 21 11.500l.6 4A2.600 2.600 0 0 1 17 17.500L15.300 15H8.700L7 17.500a2.600 2.600 0 0 1-4.600-2l.6-4A4.500 4.500 0 0 1 7.500 7zM8 9.700v3M6.500 11.200h3M15.800 10.200v.01M17.300 12.200v.01"/></svg>';
 
+// A stable pixel landscape for games without published artwork, including offline PC games.
+function landscape(game) {
+	const canvas = make("canvas", { className: "scene landscape", width: 400, height: 180, ariaHidden: "true" });
+	const ctx = canvas.getContext("2d");
+	let seed = hueOf(game) + 1;
+	const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+	const hue = hueOf(game);
+	const sky = ctx.createLinearGradient(0, 0, 0, 115);
+	sky.addColorStop(0, `hsl(${hue} 54% 26%)`);
+	sky.addColorStop(1, `hsl(${hue + 62} 90% 72%)`);
+	ctx.fillStyle = sky;
+	ctx.fillRect(0, 0, 400, 180);
+	ctx.fillStyle = "#fff9";
+	for (let i = 0; i < 120; i++) ctx.fillRect(Math.floor(rand() * 400), Math.floor(rand() * 80), 1, 1);
+	const sun = 210 + Math.floor(rand() * 50);
+	ctx.fillStyle = "#ffefc2";
+	for (let y = -25; y <= 25; y++) {
+		const r = Math.round(Math.sqrt(625 - y * y));
+		if (y < 8 || y % 4) ctx.fillRect(sun - r, 58 + y, 2 * r, 1);
+	}
+	for (let layer = 0; layer < 4; layer++) {
+		ctx.fillStyle = `hsl(${hue + 30 - layer * 10} 43% ${44 - layer * 10}%)`;
+		const phase = rand() * 10;
+		let noise = 0;
+		for (let x = 0; x < 400; x++) {
+			noise = noise * .94 + rand() * 4 - 2;
+			const y = 81 + layer * 18 + 12 * Math.sin(x / 23 + phase) + 6 * Math.sin(x / 9 + phase) + noise;
+			ctx.fillRect(x, Math.round(y), 1, 180);
+		}
+	}
+	return canvas;
+}
+
+function backdrop(p) {
+	const ids = [p.scene, p.cover].filter(Boolean);
+	if (!ids.length) return landscape(p.game);
+	const img = make("img", { alt: "" });
+	img.onerror = () => {
+		const id = ids.shift();
+		if (!id) return img.replaceWith(landscape(p.game));
+		img.className = id === p.scene ? "scene" : "scene far";
+		img.src = art(id);
+	};
+	img.onerror();
+	return img;
+}
+
 let staged;
 function drawStage() {
 	const now = Date.now() + skew;
@@ -155,8 +202,8 @@ function drawStage() {
 			const title = playing.length ? p.game : "Personne ne joue";
 			const cover = p.cover && box(p, "button");
 			if (cover) Object.assign(cover, { ariaLabel: `Détails de ${p.game}`, onclick: () => openSheet(p.game) });
-			const article = make("article", { className: `game ${playing.length ? "playing" : "over"}${p.scene || p.cover ? "" : " bare"}` },
-				(p.scene || p.cover) && make("img", { className: `scene${p.scene ? "" : " far"}`, src: art(p.scene ?? p.cover), alt: "" }),
+			const article = make("article", { className: `game ${playing.length ? "playing" : "over"}` },
+				backdrop(p),
 				make("div", { className: "what" }, cover, make("div", {},
 					make("h1", { textContent: title, className: title.length > 20 ? "long" : "" }),
 					make("p"), playing.length && p.console ? make("button", {

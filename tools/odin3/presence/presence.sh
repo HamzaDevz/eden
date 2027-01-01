@@ -77,6 +77,8 @@ started_with() {
         FILENAME != "-" {
             # Eden can change games without a new launch or Android intent.
             if (/ Core <Info> .*core\/core\.cpp:[0-9]+:Load: Loading .* \([[:xdigit:]]+\) \.\.\./) {
+                match($0, /\([[:xdigit:]]+\) \.\.\./)
+                id = substr($0, RSTART + 1, RLENGTH - 6)
                 sub(/^.*:Load: Loading /, ""); sub(/ \([[:xdigit:]]+\) \.\.\..*$/, "")
                 loaded = $0
             }
@@ -97,6 +99,7 @@ started_with() {
             key = loaded
             gsub(/[[:space:]]/, "", key); gsub(/[[:space:]]/, "", label)
             if (loaded != "" && key != label) found = result(loaded, "Nintendo Switch", "switch")
+            if (length(id) == 16) sub(/}\n/, ",\"titleId\":\"" id "\"}\n", found)
             print found
         }' - "$eden" 2>/dev/null
 }
@@ -114,6 +117,21 @@ rom() {
     ' $ESDE/gamelists/$1/gamelist.xml 2>/dev/null
 }
 
+# A game opened inside Eden may have no entry in ES-DE. Look up only its numeric title ID.
+nintendo() {
+    [ -n "$title_id" ] || return 1
+    if [ -z "$listing" ]; then
+        listing=$(curl -fsS -m 4 "https://search.nintendo-europe.com/en/select?q=application_id_s:$title_id&fq=type:GAME&wt=json&fl=image_url_sq_s,image_url_h2x1_s,application_id_s&rows=1") || return 1
+    fi
+    case "$listing" in *\"application_id_s\":\"$title_id\"*) ;; *) return 1 ;; esac
+    field=image_url_sq_s
+    [ "$1" = scene ] && field=image_url_h2x1_s
+    url=$(printf '%s\n' "$listing" | awk -F'"' -v key="$field" '$2 == key {print $4; exit}')
+    case "$url" in https://www.nintendo.com/eu/media/images/*.jpg) ;; *) return 1 ;; esac
+    [ "$1" != scene ] || url=$(echo "$url" | sed 's/_image500w\./_image1600w./')
+    curl -fsS -m 6 --max-filesize 1899999 -o "$2" "$url" && [ "$(head -c 2 "$2" | od -An -tx1 | tr -d ' ')" = ffd8 ]
+}
+
 # hang <cover|scene> <folder> <file> <kinds of media, best first>: sends the first one the server can hold
 hang() {
     kind=$1 folder=$2 file=$3
@@ -128,12 +146,19 @@ hang() {
             return
         done
     done
+    if [ "$folder" = switch ] && [ -n "$title_id" ]; then
+        tmp=$(mktemp "$L/art.XXXXXX") || return
+        if nintendo "$kind" "$tmp"; then
+            curl -fsS -m 10 -o /dev/null -H @$D/presence.header -H "Content-Type: image/jpeg" \
+                --data-binary "@$tmp" "$URL/api/art?kind=$kind" 2>> $L/presence.err
+        fi
+        rm -f "$tmp"
+    fi
 }
 
 NL='
 '
 last=none
-hung=
 sent=0
 while :; do
     app=$(in_front)
@@ -146,17 +171,22 @@ while :; do
     if [ "$body" != "$last" ] || [ $((now - sent)) -ge 60 ]; then
         answer=$(curl -fsS -m 10 -H @$D/presence.header -H 'Content-Type: application/json' \
             --data-binary "$body" "$URL/api/presence" 2> $L/presence.err) && last=$body && sent=$now
-        if [ "$body" != "$hung" ]; then
-            case "$answer" in *'"art":true'*)
-                hung=$body
-                found=${found#*$NL}
-                folder=${found%%$NL*}
-                game=${found#*$NL}
-                file=$(rom "$folder" "$game")
-                hang cover "$folder" "${file:-$game}" covers 3dboxes
-                hang scene "$folder" "${file:-$game}" fanart screenshots titlescreens
+        case "$answer" in *'"art":true'*)
+            found=${found#*$NL}
+            folder=${found%%$NL*}
+            game=${found#*$NL}
+            listing=
+            title_id=$(echo "$body" | sed -n 's/.*"titleId":"\([0-9A-Fa-f]\{16\}\)".*/\1/p' | tr A-F a-f)
+            file=$(rom "$folder" "$game")
+            case "$answer" in
+                *'"missing":["scene"]'*) ;;
+                *) hang cover "$folder" "${file:-$game}" covers 3dboxes ;;
             esac
-        fi
+            case "$answer" in
+                *'"missing":["cover"]'*) ;;
+                *) hang scene "$folder" "${file:-$game}" fanart screenshots titlescreens miximages ;;
+            esac
+        esac
     fi
     sleep 10
 done

@@ -226,23 +226,27 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 
 void PhysicalCore::Idle() {
     // Game threads on different cores hand work to each other a few tens of microseconds apart. Sleeping on every
-    // handoff costs a host wake-up each time and lets the core clock down, so watch the flag briefly first.
-    const auto spin_end =
-        std::chrono::steady_clock::now() + std::chrono::microseconds{Settings::values.cpu_idle_spin_us.GetValue()};
-    while (!m_is_interrupted.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < spin_end) {
+    // handoff costs a host wake-up each time and lets the core clock down, so watch the flag briefly first. Only when
+    // another guest core ended the last wait: a game polling with short sleeps would keep this core busy for nothing.
+    if (m_expects_handoff) {
+        const auto spin_end =
+            std::chrono::steady_clock::now() + std::chrono::microseconds{Settings::values.cpu_idle_spin_us.GetValue()};
+        while (!m_is_interrupted.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < spin_end) {
 #if defined(__aarch64__)
-        asm volatile("yield");
+            asm volatile("yield");
 #endif
+        }
     }
     std::unique_lock lk{m_guard};
     m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
+    m_expects_handoff = m_interrupted_by_guest_core;
 }
 
 bool PhysicalCore::IsInterrupted() const {
     return m_is_interrupted;
 }
 
-void PhysicalCore::Interrupt() {
+void PhysicalCore::Interrupt(bool from_guest_core) {
     // Lock core context.
     std::scoped_lock lk{m_guard};
 
@@ -250,7 +254,10 @@ void PhysicalCore::Interrupt() {
     auto* arm_interface = m_arm_interface;
     auto* thread = m_current_thread;
 
-    // Add interrupt flag.
+    // Add interrupt flag. The first one since the last clear is the one that ends a wait.
+    if (!m_is_interrupted) {
+        m_interrupted_by_guest_core = from_guest_core;
+    }
     m_is_interrupted = true;
 
     // Interrupt ourselves.

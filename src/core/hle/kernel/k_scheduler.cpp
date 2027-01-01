@@ -886,9 +886,10 @@ void KScheduler::RescheduleOtherCores(KernelCore& kernel, u64 cores_needing_sche
 
 void KScheduler::RescheduleCores(KernelCore& kernel, u64 core_mask) {
     // Send IPI
+    const bool from_guest_core = kernel.GetCurrentHostThreadID() < Core::Hardware::NUM_CPU_CORES;
     for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
         if (core_mask & (1ULL << i)) {
-            kernel.PhysicalCore(i).Interrupt();
+            kernel.PhysicalCore(i).Interrupt(from_guest_core);
         }
     }
 }

@@ -37,9 +37,10 @@ void HandleInterrupt(KernelCore& kernel, s32 core_id) {
 }
 
 void SendInterProcessorInterrupt(KernelCore& kernel, u64 core_mask) {
+    const bool from_guest_core = kernel.GetCurrentHostThreadID() < Core::Hardware::NUM_CPU_CORES;
     for (std::size_t core_id = 0; core_id < Core::Hardware::NUM_CPU_CORES; ++core_id) {
         if (core_mask & (1ULL << core_id)) {
-            kernel.PhysicalCore(core_id).Interrupt();
+            kernel.PhysicalCore(core_id).Interrupt(from_guest_core);
         }
     }
 }

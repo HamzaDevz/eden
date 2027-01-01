@@ -29,6 +29,8 @@ sshd-skyloft) : ${BOOT:=16} ${MODE:=skyloft}; : ${PRESSES:="1@4 1@5 0,-32767@1 0
 sm3dw-fury) : ${BOOT:=20}; : ${PRESSES:="1@5 1@15"};;
 # title, start, join as Mario, map, walk into level 1-1
 sm3dw-world) : ${BOOT:=20}; : ${PRESSES:="1@5 1@4 c0@2 1@10 0,32767@1@600 1@11"};;
+# title, first file, one player: the island map, left alone
+dkcr-map) : ${BOOT:=20} ${MODE:=none}; : ${PRESSES:="c0@4 1@5 1@12"};;
 esac
 BOOT=${BOOT:-45}; WARM=${WARM:-20}; REC=${REC:-60}; MODE=${MODE:-roam}
 PRESSES=${PRESSES:-"1@4 1@6"}

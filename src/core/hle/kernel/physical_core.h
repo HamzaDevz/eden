@@ -52,8 +52,8 @@ public:
     // Wait for an interrupt.
     void Idle();
 
-    // Interrupt this core.
-    void Interrupt();
+    // Interrupt this core, from another guest core or from a host thread (timers, services).
+    void Interrupt(bool from_guest_core);
 
     // Clear this core's interrupt.
     void ClearInterrupt();
@@ -72,6 +72,8 @@ private:
     Core::ArmInterface* m_arm_interface{};
     KThread* m_current_thread{};
     std::atomic<bool> m_is_interrupted{};
+    bool m_interrupted_by_guest_core{};
+    bool m_expects_handoff{};
     bool m_is_single_core{};
 };
 

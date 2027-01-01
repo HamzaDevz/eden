@@ -69,7 +69,8 @@ def main():
         b.release(0)
         return
     f = {"roam": roam, "skyloft": skyloft, "circle": circle, "mash": mash, "brothership_cut": brothership_cut,
-         "silksong": silksong, "jungle": jungle}[sys.argv[1]]
+         "silksong": silksong, "jungle": jungle,
+         "none": lambda t, j: (0, 0, 0)}[sys.argv[1]]
     start = time.time(); end = start + float(sys.argv[2]); j = 0
     while time.time() < end:
         j += 1

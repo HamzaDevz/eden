@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2027 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Turns every screen off and on again in SurfaceFlinger, for boot.sh: after a sleep with the TV
-// connected, it goes on pacing the apps with a synthetic vsync until all of them have been off.
-// With a display id as argument, only that screen: the console's own one brings the fault back.
+// Turns every screen off and on again in SurfaceFlinger, for boot.sh: when the TV comes back before
+// the console's own screen, it goes on pacing the apps with a synthetic vsync until all of them have
+// been off and the console's own one is on first, as it is here. A display id limits it to that screen.
 
 import android.os.IBinder;
 import java.lang.reflect.Method;

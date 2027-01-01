@@ -57,21 +57,48 @@ in_front() {
         }')
     # Eden back on its own list of games
     case "$app" in */org.yuzu.yuzu_emu.ui.main.MainActivity) return ;; esac
-    echo "${app%%/*}"
+    echo "$app"
 }
 
-# The last game ES-DE started with this app: {"game": ..., "system": ...}, then its folder and its name
+# The game loaded by Eden or launched by ES-DE: {"game": ..., "system": ...}, then its folder and its name
 started_with() {
-    cat $ESDE/logs/es_log.txt.bak $ESDE/logs/es_log.txt 2>/dev/null | awk -v app="$1" '
+    package=${1%%/*}
+    eden=/dev/null
+    case "$1" in
+        */org.yuzu.yuzu_emu.activities.EmulationActivity)
+            eden=${ANDROID_DATA_ROOT:-/storage/emulated/0/Android/data}/$package/files/log/eden_log.txt
+            [ -r "$eden" ] || eden=/dev/null ;;
+    esac
+    cat "$ESDE/logs/es_log.txt.bak" "$ESDE/logs/es_log.txt" 2>/dev/null | awk -v app="$package" '
         function quoted(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
+        function result(title, platform, dir) {
+            return "{\"game\":" quoted(title) ",\"system\":" quoted(platform) "}\n" dir "\n" title
+        }
+        FILENAME != "-" {
+            # Eden can change games without a new launch or Android intent.
+            if (/ Core <Info> .*core\/core\.cpp:[0-9]+:Load: Loading .* \([[:xdigit:]]+\) \.\.\./) {
+                sub(/^.*:Load: Loading /, ""); sub(/ \([[:xdigit:]]+\) \.\.\..*$/, "")
+                loaded = $0
+            }
+            next
+        }
         /Launching game "/ {
             sub(/\r$/, ""); sub(/.*Launching game "/, ""); at = index($0, "\" from system \"")
             game = substr($0, 1, at - 1); system_ = folder = substr($0, at + 15)
             sub(/\)"\.*$/, "", folder); sub(/.*\(/, "", folder)
             sub(/ \([^(]*\)"\.*$/, "", system_); sub(/"\.*$/, "", system_)
         }
-        /  Package: / { sub(/\r$/, ""); if ($NF == app) found = "{\"game\":" quoted(game) ",\"system\":" quoted(system_) "}\n" folder "\n" game }
-        END { print found }'
+        /  Package: / { sub(/\r$/, ""); if ($NF == app) {
+            found = result(game, system_, folder)
+            label = game
+        } }
+        END {
+            # Keep the catalogue spelling for artwork and history.
+            key = loaded
+            gsub(/[[:space:]]/, "", key); gsub(/[[:space:]]/, "", label)
+            if (loaded != "" && key != label) found = result(loaded, "Nintendo Switch", "switch")
+            print found
+        }' - "$eden" 2>/dev/null
 }
 
 # ES-DE names a game's pictures after its file, which the gamelist gives: rom <folder> <name>
@@ -114,7 +141,7 @@ while :; do
     [ -n "$app" ] && found=$(started_with "$app")
     body=${found%%$NL*}
     [ -n "$body" ] || body='{"game":null}'
-    if [ -n "$found" ]; then share_game "$app"; else share_game ""; fi
+    if [ -n "$found" ]; then share_game "${app%%/*}"; else share_game ""; fi
     now=$(date +%s)
     if [ "$body" != "$last" ] || [ $((now - sent)) -ge 60 ]; then
         answer=$(curl -fsS -m 10 -H @$D/presence.header -H 'Content-Type: application/json' \

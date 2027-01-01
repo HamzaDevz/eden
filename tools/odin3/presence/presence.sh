@@ -104,8 +104,37 @@ started_with() {
         }' - "$eden" 2>/dev/null
 }
 
+# Index built by library.py. Prefer the actual Switch title ID to the launcher's name.
+indexed_rom() {
+    [ -s "$ESDE/quijoue/library.tsv" ] || return 1
+    GAME="$2" awk -F '\t' -v platform="$1" -v id="$3" '
+        function key(s) {
+            gsub(/™|®|’|[[:punct:][:space:]]/, "", s)
+            return tolower(s)
+        }
+        BEGIN { name = ENVIRON["GAME"]; wanted = key(name) }
+        $1 == platform {
+            if (platform == "switch" && length(id) == 16 && index(tolower($3), tolower(id))) {
+                print $4; done = 1; exit
+            }
+            if (name == $2 || name == $3) exact = $4
+            base = $3; sub(/^.*\//, "", base); sub(/ *\[.*/, "", base)
+            if (key($2) == wanted || key(base) == wanted) {
+                if (matchfile && matchfile != $4) ambiguous = 1
+                matchfile = $4
+            }
+        }
+        END {
+            if (done) exit
+            if (exact) print exact
+            else if (!ambiguous && matchfile) print matchfile
+            else exit 1
+        }' "$ESDE/quijoue/library.tsv"
+}
+
 # ES-DE names a game's pictures after its file, which the gamelist gives: rom <folder> <name>
 rom() {
+    indexed_rom "$1" "$2" "${title_id:-}" && return
     GAME=$2 awk '
         function plain(s) {
             sub(/^[^>]*>/, "", s); sub(/<\/.*/, "", s)
@@ -132,20 +161,34 @@ nintendo() {
     curl -fsS -m 6 --max-filesize 1899999 -o "$2" "$url" && [ "$(head -c 2 "$2" | od -An -tx1 | tr -d ' ')" = ffd8 ]
 }
 
-# hang <cover|scene> <folder> <file> <kinds of media, best first>: sends the first one the server can hold
+# Resolve files separately so the audit can exercise the exact live lookup without publishing a game.
+picture() {
+    folder=$1 file=$2
+    shift 2
+    case "/$folder/$file/" in */../*) return 1 ;; esac
+    for media in "$@"; do
+        for root in downloaded_media quijoue; do
+            for ext in jpg png webp jpeg; do
+                f="$ESDE/$root/$folder/$media/$file.$ext"
+                [ -s "$f" ] && [ "$(wc -c < "$f")" -lt 1900000 ] || continue
+                echo "$f"
+                return
+            done
+        done
+    done
+    return 1
+}
+
 hang() {
     kind=$1 folder=$2 file=$3
     shift 3
-    for media in "$@"; do
-        for ext in jpg png webp jpeg; do
-            f="$ESDE/downloaded_media/$folder/$media/$file.$ext"
-            [ -f "$f" ] && [ "$(wc -c < "$f")" -lt 1900000 ] || continue
-            [ $ext = jpg ] && ext=jpeg
-            curl -fsS -m 60 -o /dev/null -H @$D/presence.header -H "Content-Type: image/$ext" \
-                --data-binary "@$f" "$URL/api/art?kind=$kind" 2>> $L/presence.err
-            return
-        done
-    done
+    if f=$(picture "$folder" "$file" "$@"); then
+        ext=${f##*.}
+        [ "$ext" = jpg ] && ext=jpeg
+        curl -fsS -m 60 -o /dev/null -H @$D/presence.header -H "Content-Type: image/$ext" \
+            --data-binary "@$f" "$URL/api/art?kind=$kind" 2>> $L/presence.err
+        return
+    fi
     if [ "$folder" = switch ] && [ -n "$title_id" ]; then
         tmp=$(mktemp "$L/art.XXXXXX") || return
         if nintendo "$kind" "$tmp"; then

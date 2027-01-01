@@ -13,9 +13,9 @@ log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> $L/boot.log; }
 if [ "$1" = install ]; then
     mkdir -p $D
     restart=
-    for f in xboxd boot.sh update.sh; do
+    for f in xboxd boot.sh update.sh panelreset.dex; do
         [ -f $L/$f ] || continue
-        cmp -s $L/$f $D/$f || { [ $f = update.sh ] || restart=1; }
+        cmp -s $L/$f $D/$f || case $f in xboxd|boot.sh) restart=1 ;; esac
         cp $L/$f $D/$f.new && mv -f $D/$f.new $D/$f && rm $L/$f
     done
     for f in $FIRMWARE/xone_dongle_*.bin; do
@@ -105,6 +105,21 @@ while :; do
     dumpsys activity activities | grep -q 'ResumedActivity:.*org\.es_de\.frontend' || continue
     input keyevent SLEEP
     log "Untouched for $((idle / 60000)) min in ES-DE, asleep"
+done &
+
+# Woken with the TV connected, SurfaceFlinger can keep the synthetic vsync it has while the screen is
+# off: it skips 200 ms twice a second, and the apps get the stick moves only on a vsync (Cemu, 01/01).
+# Tried once per wake, the TV goes black for a second
+seen=
+while :; do
+    sleep 5
+    case "$(dumpsys SurfaceFlinger --events | head -n 1)" in *synthetic*) ;; *) seen=; continue ;; esac
+    dumpsys power | grep -q mWakefulness=Awake || { seen=; continue; }
+    seen=$((seen + 1))
+    [ $seen = 2 ] || continue
+    CLASSPATH=$D/panelreset.dex app_process / PanelReset > /dev/null 2>&1
+    sleep 1
+    log "Synthetic vsync while awake, screens reset: $(dumpsys SurfaceFlinger --events | head -n 1 | cut -c1-120)"
 done &
 
 # The dock's link, to understand each time the TV stays black: the kernel only keeps about an hour

@@ -12,7 +12,7 @@ case $2 in
 sm3dw-world|sm3dw-fury) TID=010028600EBDA000; GAME="Super Mario 3D World + Bowser's Fury"
   ROM='Super.Mario.3D.World.%26.Bowser%27s.Fury.xci';;
 sshd-*) TID=01002DA013484000; GAME='Zelda Skyward Sword HD'
-  ROM='The%20Legend%20of%20Zelda%20Skyward%20Sword%20HD%20V1.0.1%20Eur%20XCi%20-%20CLC.xci';;
+  ROM='The%20Legend%20of%20Zelda%20Skyward%20Sword%20HD.xci';;
 *) echo "scene sm3dw-world, sm3dw-fury or sshd-NAME"; exit 1;;
 esac
 F=/storage/emulated/0/Android/data/$PKG/files; I=$F/config/custom/$TID.ini

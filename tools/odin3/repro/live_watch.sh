@@ -9,11 +9,11 @@ L=$($A shell "dumpsys SurfaceFlinger --list" | tr -d '\r' | grep -oE 'SurfaceVie
 shot() { zsh $D/luma.sh >/dev/null; sips -Z 960 $D/tv.png --out $OUT/$1.png >/dev/null; }
 shot start
 $A push $T/poll.sh /data/local/tmp/poll.sh >/dev/null
-$A shell "sh /data/local/tmp/poll.sh $R > /data/local/tmp/poll.csv" &
-t0=$SECONDS
-while [ $((SECONDS - t0)) -lt $R ]; do echo @; $A shell "dumpsys SurfaceFlinger --latency '$L'"; sleep 1; done > $OUT/sf.txt
+# sampled on the device: over a busy Wi-Fi one adb call per second loses frames (--latency keeps 128 of them)
+$A shell "sh /data/local/tmp/poll.sh $R > /data/local/tmp/poll.csv & e=\$((\$(date +%s) + $R))
+  while [ \$(date +%s) -lt \$e ]; do echo @; dumpsys SurfaceFlinger --latency '$L'; sleep 1; done > /data/local/tmp/sf.txt; wait"
 wait; shot end
-$A pull /data/local/tmp/poll.csv $OUT/poll.csv >/dev/null
+$A pull /data/local/tmp/poll.csv /data/local/tmp/sf.txt $OUT/ >/dev/null
 echo "== $1 $TOP"
 python3 - $T $OUT $R <<'P'
 import csv, sys

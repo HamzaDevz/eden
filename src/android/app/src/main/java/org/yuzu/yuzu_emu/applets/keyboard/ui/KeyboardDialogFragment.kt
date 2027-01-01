@@ -8,6 +8,8 @@ import android.content.DialogInterface
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
+import androidx.appcompat.app.AlertDialog
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.DialogFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.yuzu.yuzu_emu.R
@@ -25,7 +27,7 @@ class KeyboardDialogFragment : DialogFragment() {
         config = requireArguments().serializable(CONFIG)!!
 
         // Set up the input
-        binding.editText.hint = config.initial_text
+        binding.editText.hint = config.guide_text
         binding.editText.isSingleLine = !config.enable_return_button
         binding.editText.filters =
             arrayOf<InputFilter>(InputFilter.LengthFilter(config.max_text_length))
@@ -60,12 +62,18 @@ class KeyboardDialogFragment : DialogFragment() {
         }
         binding.editText.inputType = inputType
 
+        // The initial text is the answer if the player submits right away, as on the console
+        if (savedInstanceState == null) {
+            binding.editText.setText(config.initial_text)
+            binding.editText.setSelection(binding.editText.length())
+        }
+
         val headerText =
             config.header_text!!.ifEmpty { resources.getString(R.string.software_keyboard) }
         val okText =
             config.ok_text!!.ifEmpty { resources.getString(R.string.submit) }
 
-        return MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(headerText)
             .setView(binding.root)
             .setPositiveButton(okText) { _, _ ->
@@ -76,6 +84,15 @@ class KeyboardDialogFragment : DialogFragment() {
                 SoftwareKeyboard.data.result = SoftwareKeyboard.SwkbdResult.Cancel.ordinal
             }
             .create()
+
+        // Games silently refuse a text shorter than the minimum they asked for
+        val updateOkButton = {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled =
+                binding.editText.length() >= config.min_text_length
+        }
+        dialog.setOnShowListener { updateOkButton() }
+        binding.editText.doAfterTextChanged { updateOkButton() }
+        return dialog
     }
 
     override fun onDismiss(dialog: DialogInterface) {

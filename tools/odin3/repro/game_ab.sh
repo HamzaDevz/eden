@@ -1,8 +1,8 @@
 #!/bin/zsh
-# game_ab.sh RUN sm3dw-world|sm3dw-fury|sshd-NAME NAME[:Section.key=value,...] ... : A/B of per-game INI variants on
-# the TV (3D World + Bowser's Fury, Skyward Sword HD). Each variant is the live INI plus its edits, booted on
+# game_ab.sh RUN sm3dw-world|sm3dw-fury|sshd-NAME|dkcr-NAME|dktf-NAME NAME[:Section.key=value,...] ... : A/B of per-game INI variants on
+# the TV (3D World + Bowser's Fury, Skyward Sword HD, both Donkey Kong Country). Each variant is the live INI plus its edits, booted on
 # the bench save of the scene (<TITLE>.bench-NAME, moved in and back: Eden's files are not copyable by
-# adb), PRESSES ("hex@wait_s[@hold_ms]") into play, WARM s of play (pipelines built, not measured), then REC s of TV
+# adb), PRESSES ("hex@wait_s[@hold_ms]", or "lx,ly@..." for the left stick) into play, WARM s of play (pipelines built, not measured), then REC s of TV
 # capture, SurfaceFlinger and poll.sh while MODE (regress_input.py) plays. The player's save, if any, is renamed away
 # during the run and back after it, listing compared; the INI comes back at the end with its md5 checked.
 export PATH=$HOME/Library/Android/sdk/platform-tools:$PATH
@@ -13,11 +13,23 @@ sm3dw-world|sm3dw-fury) TID=010028600EBDA000; GAME="Super Mario 3D World + Bowse
   ROM='Super.Mario.3D.World.%26.Bowser%27s.Fury.xci';;
 sshd-*) TID=01002DA013484000; GAME='Zelda Skyward Sword HD'
   ROM='The%20Legend%20of%20Zelda%20Skyward%20Sword%20HD.xci';;
-*) echo "scene sm3dw-world, sm3dw-fury or sshd-NAME"; exit 1;;
+dkcr-*) TID=01009D901BC56000; GAME='Donkey Kong Country Returns HD'
+  ROM='Donkey%20Kong%20Country%20Returns%20HD%20%5B01009D901BC56000%5D%5Bv0%5D.nsp';;
+dktf-*) TID=0100C1F0051B6000; GAME='Donkey Kong Country Tropical Freeze'
+  ROM='Donkey%20Kong%20Country%20Tropical%20Freeze%20%5B0100c1f0051b6000%5D%5Bv0%5D.nsp';;
+*) echo "scene sm3dw-world, sm3dw-fury, sshd-NAME, dkcr-NAME or dktf-NAME"; exit 1;;
 esac
 F=/storage/emulated/0/Android/data/$PKG/files; I=$F/config/custom/$TID.ini
 S=$F/nand/user/save/0000000000000000/F87F57BFCE6345060247FB61C12F5AE7/$TID
 B=$S.bench-$SCENE
+case $2 in
+# title, files, third file, start: in front of the Knight Academy, beside the bird statue
+sshd-skyloft) : ${BOOT:=16} ${MODE:=skyloft}; : ${PRESSES:="1@4 1@5 0,-32767@1 0,-32767@1 0,-32767@1 1@3 0,-32767@1 1@8"};;
+# title on its last game, resume: on the beach, in the rain
+sm3dw-fury) : ${BOOT:=20}; : ${PRESSES:="1@5 1@15"};;
+# title, start, join as Mario, map, walk into level 1-1
+sm3dw-world) : ${BOOT:=20}; : ${PRESSES:="1@5 1@4 c0@2 1@10 0,32767@1@600 1@11"};;
+esac
 BOOT=${BOOT:-45}; WARM=${WARM:-20}; REC=${REC:-60}; MODE=${MODE:-roam}
 PRESSES=${PRESSES:-"1@4 1@6"}
 U='content://com.android.externalstorage.documents/tree/FBDD-1F17%3AEmulations%2FROMs%2Fswitch/document/FBDD-1F17%3AEmulations%2FROMs%2Fswitch%2F'$ROM
@@ -57,7 +69,8 @@ for v in ${@:3}; do
   sleep $BOOT
   for p in ${(s: :)PRESSES}; do
     b=${p%%@*}; r=${p#*@}; w=${r%%@*}; h=${r#*@}; [ "$h" = "$r" ] && h=150
-    python3 $T/bridge.py pad 0 $b 0 0 0 0 $h >/dev/null; python3 $T/bridge.py pad 0 0 0 0 0 0 50 >/dev/null; sleep $w
+    x=0; y=0; [[ $b == *,* ]] && { x=${b%,*}; y=${b#*,}; b=0; }
+    python3 $T/bridge.py pad 0 $b $x $y 0 0 $h >/dev/null; python3 $T/bridge.py pad 0 0 0 0 0 0 50 >/dev/null; sleep $w
   done
   zsh $D/luma.sh >/dev/null; sips -Z 540 $D/tv.png --out $out/entry.png >/dev/null
   python3 $T/regress_input.py $MODE $WARM
@@ -65,8 +78,8 @@ for v in ${@:3}; do
   $A shell "screenrecord ${DISP:+--display-id $DISP} --time-limit $((REC + 2)) --size 1920x1080 --bit-rate 20000000 /data/local/tmp/regress.mp4" &
   $A shell "sh /data/local/tmp/poll.sh $REC > /data/local/tmp/poll.csv" &
   python3 $T/regress_input.py $MODE $REC &
-  t0=$SECONDS
-  while [ $((SECONDS - t0)) -lt $REC ]; do echo @; $A shell "dumpsys SurfaceFlinger --latency '$L'"; sleep 1; done > $out/sf.txt
+  # sampled on the device: over a busy link one adb call per second loses frames (--latency keeps 128 of them)
+  $A shell "e=\$((\$(date +%s) + $REC)); while [ \$(date +%s) -lt \$e ]; do echo @; dumpsys SurfaceFlinger --latency '$L'; sleep 1; done" > $out/sf.txt
   wait
   ALIVE=$($A shell dumpsys activity activities | grep -c 'topResumedActivity.*EmulationActivity')
   zsh $D/luma.sh >/dev/null; sips -Z 540 $D/tv.png --out $out/exit.png >/dev/null

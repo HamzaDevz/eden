@@ -21,6 +21,14 @@ def roam(t, j):
     return (0x1 if j % 14 == 0 else 0), int(x * 32767), int(y * 32767)
 
 
+def skyloft(t, j):
+    # away from the bird statue and from Hulul behind the crates, then wide laps of the academy's yard
+    if t < 1.6:
+        return 0, 24000, -22000
+    a = 2 * math.pi * (t - 1.6) / 8
+    return 0, int(32767 * math.cos(a)), int(32767 * math.sin(a))
+
+
 def circle(t, j):
     a = 2 * math.pi * t / 3
     return 0, int(25000 * math.cos(a)), int(25000 * math.sin(a))
@@ -46,6 +54,11 @@ def silksong(t, j):
     return (0x2 if j % 20 < 8 else 0) | (0x8 if j % 10 == 5 else 0), (-32767 if t < 52 else 32767), 0
 
 
+def jungle(t, j):
+    # Donkey Kong: right all the way, a held jump (B) every 1.1 s
+    return (0x2 if j % 22 < 8 else 0), 32767, 0
+
+
 def main():
     b = bridge.Bridge()
     if sys.argv[1] == "press":
@@ -55,8 +68,8 @@ def main():
         time.sleep(float(sys.argv[3]))
         b.release(0)
         return
-    f = {"roam": roam, "circle": circle, "mash": mash, "brothership_cut": brothership_cut,
-         "silksong": silksong}[sys.argv[1]]
+    f = {"roam": roam, "skyloft": skyloft, "circle": circle, "mash": mash, "brothership_cut": brothership_cut,
+         "silksong": silksong, "jungle": jungle}[sys.argv[1]]
     start = time.time(); end = start + float(sys.argv[2]); j = 0
     while time.time() < end:
         j += 1

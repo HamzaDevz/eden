@@ -6,7 +6,7 @@
 # run_variant.sh <name> [Section.key=value ...]: relaunch a game with these per-game overrides and
 # measure DUR s (default 90) of gameplay driven by play.py into runs/<name>/.
 #   PKG         Eden package (default: the official "Optimized" build)
-#   TITLE       title ID (default: Zelda Echoes of Wisdom); base/<PKG>/<TITLE>.ini is pulled from the device once
+#   TITLE       title ID (default: Zelda Echoes of Wisdom); its live INI is the base of the run and comes back after it
 #   LAUNCH_URI  boot a ROM from the package's own DocumentProvider instead of its library
 #   TURBO=1     pin the GPU clock during the measurement
 #   MODE        play (default), walk or none: see measure.sh
@@ -16,7 +16,7 @@
 #   BOOT_WAIT   seconds between the ROM loading and the first press (default 18; more with a new driver)
 #   TRACE=1     record an atrace of the measurement (sched, freq, gfx and Eden's sections) and run trace.py on it
 #   ADDONS      add-ons (mods, update) to switch on for the game, "name;name" as Eden lists them; every other
-#               run gets the player's own list back from base/<PKG>/config.ini
+#               run keeps the player's own list
 #   GLOBAL      "Section.key=value ..." for the global config, for the settings a game cannot override
 A=~/Library/Android/sdk/platform-tools/adb
 D=${0:A:h}
@@ -25,7 +25,7 @@ OUT=$D/runs/$NAME
 export PKG=${PKG:-com.miHoYo.Yuanshen}
 TITLE=${TITLE:-01008CF01BAAC000}
 F=/storage/emulated/0/Android/data/$PKG/files
-mkdir -p $OUT $D/base/$PKG || exit 1
+mkdir -p $OUT || exit 1
 if [ -n "$SCENARIO" ]; then
   export SCENARIO=$D/scenarios/$SCENARIO.txt MODE=scenario
   SAVE=$(sed -n 's/^save \([^ #]*\).*/\1/p' $SCENARIO)
@@ -45,15 +45,24 @@ $A shell chmod 755 /data/local/tmp/kgslturbo
 
 # Every Eden build, not only PKG: another one left in front takes the focus and the pad input.
 for p in $($A shell pm list packages com.miHoYo.Yuanshen | tr -d '\r' | sed 's/^package://'); do $A shell am force-stop $p; done
+# The player's save, INI and global config come back whatever stops the run.
+back() {
+  $A shell am force-stop $PKG
+  [ -z "$SAVE" ] || PKG=$PKG TITLE=$TITLE $D/saves.sh back || echo "SAVE NOT PUT BACK: saves.sh back"
+  [ ! -s $OUT/live.ini ] || $A push $OUT/live.ini $F/config/custom/$TITLE.ini >/dev/null || echo "INI NOT RESTORED: $OUT/live.ini"
+  [ ! -s $OUT/live-config.ini ] || $A push $OUT/live-config.ini $F/config/config.ini >/dev/null || echo "CONFIG NOT RESTORED: $OUT/live-config.ini"
+}
+rm -f $OUT/live.ini $OUT/live-config.ini
+trap back EXIT; trap 'exit 4' INT TERM
 [ -z "$SAVE" ] || PKG=$PKG TITLE=$TITLE $D/saves.sh push $SAVE || { echo "ABORT: save $SAVE" | tee $OUT/summary.txt; exit 1; }
 # A killed Eden leaves the kgsl turbo state behind; start every run from normal DCVS.
 $A shell /data/local/tmp/kgslturbo 0
 for i in $(seq 45); do [ $($A shell cat /sys/class/kgsl/kgsl-3d0/temp | tr -d '\r') -lt 42000 ] && break; sleep 2; done
-[ -f $D/base/$PKG/$TITLE.ini ] || $A pull $F/config/custom/$TITLE.ini $D/base/$PKG/$TITLE.ini >/dev/null || exit 1
-python3 -I $D/setini.py $D/base/$PKG/$TITLE.ini $OUT/game.ini "$@" || { echo "ABORT: ini"; exit 1; }
+$A pull $F/config/custom/$TITLE.ini $OUT/live.ini >/dev/null || exit 1
+python3 -I $D/setini.py $OUT/live.ini $OUT/game.ini "$@" || { echo "ABORT: ini"; exit 1; }
 $A push $OUT/game.ini $F/config/custom/$TITLE.ini >/dev/null
-[ -f $D/base/$PKG/config.ini ] || $A pull $F/config/config.ini $D/base/$PKG/config.ini >/dev/null || exit 1
-python3 -I $D/addons.py $D/base/$PKG/config.ini $OUT/config.ini $TITLE "$ADDONS" ||
+$A pull $F/config/config.ini $OUT/live-config.ini >/dev/null || exit 1
+python3 -I $D/addons.py $OUT/live-config.ini $OUT/config.ini $TITLE "$ADDONS" ||
   { echo "ABORT: addons" | tee $OUT/summary.txt; exit 1; }
 [ -z "$GLOBAL" ] || python3 -I $D/setini.py --global $OUT/config.ini $OUT/config.ini ${=GLOBAL} ||
   { echo "ABORT: global ini" | tee $OUT/summary.txt; exit 1; }

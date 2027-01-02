@@ -13,7 +13,7 @@
 # The save listing must come back identical, otherwise the pass stops. A line may name another bench folder
 # (<TITLE>.<name>); one that adb cannot read (written by Eden) is moved in and back instead of copied, so that run plays
 # on it and may change it.
-#   PKG (default our relWithDebInfo build), REC (default 40 s)
+#   PKG (default our relWithDebInfo build), REC (default 40 s), LIST (default regress.txt)
 A=~/Library/Android/sdk/platform-tools/adb
 D=${0:A:h}
 PKG=${PKG:-com.miHoYo.Yuanshen.relWithDebInfo}; REC=${REC:-40}
@@ -38,6 +38,9 @@ mkdir -p $RUN || exit 1
 if $A shell dumpsys activity activities | grep -q 'topResumedActivity.*EmulationActivity'; then
   echo "a game is open on the console: not now"; exit 2
 fi
+
+# someone playing: anything in front but Eden's list, ES-DE or the launcher
+idle() { ! $A shell dumpsys activity activities | grep topResumedActivity | grep -qvE "org.es_de.frontend|$PKG/org.yuzu.yuzu_emu.ui.main.MainActivity|[.]odinlauncher|[.]launcher3"; }
 
 CUR=
 prepare() {  # Eden stopped, player's save renamed away, bench copy in place
@@ -78,10 +81,11 @@ trap '[ -n "$CUR" ] && restore $CUR; exit 4' INT TERM
 DISP=$($A shell dumpsys SurfaceFlinger --display-id | tr -d '\r' | grep -v 'pnpId=QCM' | sed -n 's/^Display \([0-9]*\).*/\1/p' | head -1)
 BUILD="$($A shell dumpsys package $PKG | tr -d '\r' | sed -n 's/^ *versionName=//p' | head -1) $(git -C $D rev-parse --short HEAD)"
 # adb reads stdin, so the list is loaded first rather than piped into the loop
-for G in "${(@f)$(grep -v '^#' $D/regress.txt)}"; do
+for G in "${(@f)$(grep -v '^#' ${LIST:-$D/regress.txt})}"; do
   IFS='|' read T ROM WAIT PRESSES MODE BENCH SECS <<< "$G"
   [ -z "$T" ] && continue
   [ $# -gt 0 ] && [ ${@[(Ie)$T]} -eq 0 ] && [ ${@[(Ie)$T.$MODE]} -eq 0 ] && continue
+  idle || { echo "$T: someone is on the console, pass stopped"; exit 2; }
   R=${SECS:-$REC}
   OUT=$RUN/$T.$MODE; rm -rf $OUT; mkdir -p $OUT
   prepare $T $BENCH
@@ -100,12 +104,12 @@ for G in "${(@f)$(grep -v '^#' $D/regress.txt)}"; do
   while [ $((SECONDS - t0)) -lt $R ]; do echo @; $A shell "dumpsys SurfaceFlinger --latency '$L'"; sleep 1; done > $OUT/sf.txt
   wait
   ALIVE=$($A shell dumpsys activity activities | grep -c 'topResumedActivity.*EmulationActivity')
-  $A logcat -d | grep -E 'Fatal signal|PANIC|Assertion|rejected|Out of memory|Driver:|GPU:' | tail -50 > $OUT/logcat.txt
+  $A logcat -d | grep -E 'Fatal signal|PANIC|debug_buffer_err_code|Assertion|rejected|Out of memory|Driver:|GPU:' | tail -50 > $OUT/logcat.txt
   $A pull /data/local/tmp/regress.mp4 $OUT/ >/dev/null && $A shell rm /data/local/tmp/regress.mp4
   ffmpeg -v error -y -i $OUT/regress.mp4 -c copy -bsf:v h264_mp4toannexb -f h264 $OUT/tv.h264 && rm $OUT/regress.mp4
   restore $T
   printf '{"title": "%s", "name": "%s", "secs": %s, "alive": %s, "save": "%s", "build": "%s", "mode": "%s"}\n' \
     $T "${ROM%%[\[.]*}" $R $ALIVE "$SAVE" "$BUILD" $MODE > $OUT/meta.json
-  python3 $D/regress.py analyze $OUT | tee -a $RUN/summary.txt
+  python3 $D/regress.py analyze $OUT | tee -a $RUN/summary.txt; [ -n "$KEEP_VIDEO" ] || rm -f $OUT/tv.h264
 done
 $A shell am start -n $PKG/org.yuzu.yuzu_emu.ui.main.MainActivity >/dev/null

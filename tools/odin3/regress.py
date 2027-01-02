@@ -62,7 +62,8 @@ def analyze(out):
     r.update(fps(os.path.join(out, "sf.txt"), meta["secs"]))
     r.update(video(out))
     log = open(os.path.join(out, "logcat.txt"), errors="replace").read().splitlines()
-    fatal = [l for l in log if any(k in l for k in ("Fatal signal", "PANIC", "Assertion", "rejected", "Out of memory"))]
+    fatal = [l for l in log if any(k in l for k in ("Fatal signal", "PANIC", "Assertion", "rejected", "Out of memory"))
+             and " Icing " not in l]  # Google Play's search index also logs "rejected"
     r["fatal"] = len(fatal)
     r["fatal_first"] = fatal[0][-160:] if fatal else ""
     json.dump(r, open(os.path.join(out, "result.json"), "w"), indent=1)

@@ -28,9 +28,10 @@ if [ "$1" = odin ]; then
     B=$(mktemp -d)
     echo "URL=$ORIGIN" > "$B/presence.conf"
     cp "$C/odin" "$B/presence.header"
+    sh build-library.sh "$B/library.dex"
     sh ../guest/build-group.sh "$B/qj-guest"
     adb shell test -s "$L/guest/scrcpy-server.jar" || { echo "Install the guest capture jar first (guest/build.sh)" >&2; exit 1; }
-    adb push "$B/qj-guest" presence.sh "$B/presence.conf" "$B/presence.header" ../xboxd/boot.sh $L/
+    adb push "$B/qj-guest" "$B/library.dex" presence.sh "$B/presence.conf" "$B/presence.header" ../xboxd/boot.sh $L/
     rm -r "$B"
     adb shell "CLASSPATH=$L/rootcmd.dex app_process / RootCmd sh $L/presence.sh install"
     exit

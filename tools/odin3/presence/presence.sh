@@ -8,10 +8,11 @@ D=${D:-/data/adb/odin3}
 L=${L:-/data/local/tmp/odin3}
 if [ "$1" = install ]; then
     umask 077
-    for f in presence.sh presence.conf presence.header boot.sh qj-guest; do
+    for f in presence.sh presence.conf presence.header boot.sh qj-guest library.dex; do
         [ -f $L/$f ] && cp $L/$f $D/$f.new && mv -f $D/$f.new $D/$f && rm $L/$f
     done
     [ ! -f $D/qj-guest ] || chmod 700 $D/qj-guest
+    [ ! -f $D/library.dex ] || chmod 400 $D/library.dex
     setsid sh $D/presence.sh < /dev/null > /dev/null 2>&1 &
     exit
 fi
@@ -29,7 +30,17 @@ stop_guest() {
     relay=
     sharing=
 }
-trap 'stop_guest; exit' TERM INT HUP
+scanner=
+next_scan=0
+scan_library() {
+    [ -r "$D/library.dex" ] && [ -d "$ESDE" ] || return
+    [ "$1" -ge "$next_scan" ] || return
+    if [ -n "$scanner" ] && kill -0 "$scanner" 2>/dev/null; then return; fi
+    next_scan=$(($1 + 180))
+    CLASSPATH="$D/library.dex" nice -n 15 app_process / OdinLibrary "${ESDE%/*}" > "$D/library.log" 2>&1 &
+    scanner=$!
+}
+trap 'stop_guest; [ -z "$scanner" ] || kill "$scanner" 2>/dev/null; exit' TERM INT HUP
 share_game() {
     [ -x "$D/qj-guest" ] || return
     if [ -n "$relay" ] && [ "$sharing" = "$1" ] && kill -0 "$relay" 2>/dev/null; then return; fi
@@ -211,6 +222,7 @@ while :; do
     [ -n "$body" ] || body='{"game":null}'
     if [ -n "$found" ]; then share_game "${app%%/*}"; else share_game ""; fi
     now=$(date +%s)
+    scan_library "$now"
     if [ "$body" != "$last" ] || [ $((now - sent)) -ge 60 ]; then
         answer=$(curl -fsS -m 10 -H @$D/presence.header -H 'Content-Type: application/json' \
             --data-binary "$body" "$URL/api/presence" 2> $L/presence.err) && last=$body && sent=$now

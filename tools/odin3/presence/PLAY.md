@@ -11,10 +11,18 @@ Le service de démarrage de l’Odin lance `presence.sh`. Quand ES-DE a lancé u
 - Pour tester, lancer un jeu depuis ES-DE, ouvrir Qui joue sur un appareil approuvé et rejoindre. Quitter le jeu doit fermer la connexion. Les journaux sont dans /data/adb/odin3/guest.log et /data/local/tmp/odin3/presence.err sur la console. Ne pas partager les fichiers de configuration et les en-têtes d’autorisation.
 - Tests locaux avec Node 22 et le module ws installé, sur une instance isolée de `wrangler dev --local --port 8793` avec des valeurs de test pour KEY et ADMIN dans .dev.vars. Exécuter `node --test tests/rules.test.mjs`, puis `node --env-file=.dev.vars tests/play.mjs`.
 
-## Vérifier les images avant le premier lancement
+## Images des nouveaux jeux
 
-Sur le Mac, sélectionner l’Odin avec `ANDROID_SERIAL`, puis lancer `python3 library.py`. Le contrôle compare les fichiers de jeux, les listes ES-DE et les images de la carte. Il ne consulte pas l’historique de Qui joue. Les disques et raccourcis sont comptés séparément. Les entrées masquées, les applications Android, les émulateurs et les données de DLC PSP sont exclus.
+L’Odin vérifie sa carte au démarrage du service, puis environ toutes les trois minutes quand elle est éveillée. Aucun Mac ni lancement de jeu n’est nécessaire. Le traitement ne publie aucune partie. Le service existant continue de gérer la détection des parties.
 
-Pour combler un manque, ajouter les visuels sous `ES-DE/quijoue/<système>/fanart/` et `ES-DE/quijoue/<système>/covers/` en reprenant le chemin relatif du jeu sans sa dernière extension. Utiliser un fichier JPG, PNG ou WebP de moins de 1 900 000 octets. Les médias d’origine restent dans `downloaded_media`. Le dossier `quijoue` de la carte contient les compléments locaux et doit être conservé avec la bibliothèque.
+Le scan parcourt les dossiers de jeux compatibles dans `Emulations/ROMs` et lit les noms ES-DE. Il ignore les entrées masquées, les fichiers temporaires `.part` et les mises à jour Switch reconnues. Les disques, dossiers de jeux et raccourcis peuvent être comptés séparément. La présence d’images ne garantit pas la détection d’un lancement hors ES-DE ou Eden.
 
-Après un changement de bibliothèque, `python3 library.py --install` renouvelle l’index uniquement si chaque entrée a ses deux images. Puis `sh tests/library.sh` vérifie la sélection et les signatures des images sur la console. Ces commandes ne lancent aucun jeu et ne publient aucune présence. L’index associe un titre détecté à ses images, il ne détecte pas lui-même les lancements hors ES-DE ou Eden.
+Les médias locaux sont prioritaires. Les images trop lourdes sont recompressées dans `ES-DE/quijoue`, qui contient aussi les téléchargements et l’index. Les originaux ne sont pas modifiés. Les sources possibles incluent les images intégrées aux dossiers PS3 et PS4, Nintendo Europe pour la Switch, Libretro pour les consoles rétro et Steam pour les raccourcis Windows. Les recherches Nintendo et Steam utilisent le titre du jeu ou son identifiant. Le service ne transmet ni ROM, ni contenu des raccourcis, ni identifiants du groupe aux catalogues.
+
+Les visuels manquants figurent dans `ES-DE/quijoue/pending.tsv`. Après une erreur réseau, le prochain essai a lieu après environ 15 minutes. Sans correspondance, le service réessaie le lendemain. Les nouvelles images locales restent détectées à chaque passage. Pour une édition rare ou un jeu maison, une image peut être ajoutée dans `ES-DE/quijoue/<système>/fanart/` ou `covers/` sous le nom du fichier de jeu sans sa dernière extension. Conserver ce dossier avec la carte.
+
+### Contrôles de développement
+
+- `sh tests/library.sh` vérifie les signatures des deux images sélectionnées pour chaque entrée indexée sur l’Odin.
+- `sh tests/auto-library.sh` simule une copie partielle puis terminée, un fond manquant et le retrait d’un titre. Le test utilise les catalogues en ligne et un répertoire temporaire indépendant.
+- `python3 library.py` donne un inventaire indépendant depuis le Mac. L’index actif est entretenu par `OdinLibrary.java` et le dernier compte rendu figure dans `/data/adb/odin3/library.log`.

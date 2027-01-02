@@ -167,7 +167,7 @@ public final class OdinLibrary {
     private void nintendo(String title, String id, File cover, File scene) throws Exception {
         String q = id == null ? title.replaceAll("[^\\p{L}\\p{N}]+", " ") : "application_id_s:" + id;
         String url = "https://search.nintendo-europe.com/en/select?fq=type:GAME&wt=json&rows=10&q=" + Uri.encode(q)
-                + "&fl=title,application_id_s,system_names_txt,image_url_sq_s,image_url_h2x1_s";
+                + "&fl=title,application_id_s,system_names_txt,image_url_sq_s,image_url_h2x1_s,image_url_h16x9_s";
         JSONArray docs = new JSONObject(new String(get(url, 200000))).getJSONObject("response").getJSONArray("docs");
         JSONObject hit = null;
         for (int i = 0; i < docs.length(); i++) {
@@ -181,6 +181,7 @@ public final class OdinLibrary {
         for (File dest : new File[]{scene, cover}) {
             if (dest == null) continue;
             String img = hit.optString(dest == scene ? "image_url_h2x1_s" : "image_url_sq_s");
+            if (dest == scene && img.isEmpty()) img = hit.optString("image_url_h16x9_s");
             if (!img.startsWith("https://www.nintendo.com/eu/media/images/")) continue;
             if (dest == scene && img.contains("_image500w.")) {
                 try { download(dest, img.replace("_image500w.", "_image1600w.")); } catch (IOException ignored) {}
@@ -273,6 +274,8 @@ public final class OdinLibrary {
         String title = clean(label);
         if (title.isEmpty()) title = clean(filename);
         String token = system + "\t" + stem + "\t" + title;
+        // Recheck old misses when the Nintendo catalogue gains another supported format.
+        if (system.equals("switch")) token += "\t16x9";
         long retry = Long.parseLong(retries.getOrDefault(token, "0"));
         if (now >= retry && requests < 36) {
             retry = now + 86400000;

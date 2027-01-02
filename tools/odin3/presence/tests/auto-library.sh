@@ -47,4 +47,10 @@ rm "Emulations/ROMs/switch/Mario Kart 8 Deluxe.xci"
 scan
 test "$(wc -l < "$art/library.tsv")" -eq 2
 test -s "$art/switch/covers/Mario Kart 8 Deluxe.jpg"
+# Nintendo lists this game with a 16:9 image only. A prior 2:1 miss must not delay it.
+echo test > "Emulations/ROMs/switch/Final Fantasy Resonance.xci"
+printf '9999999999999\tswitch\tFinal Fantasy Resonance\tFinal Fantasy Resonance\n' > "$art/pending.tsv"
+scan
+for kind in covers fanart; do test -s "$art/switch/$kind/Final Fantasy Resonance.jpg"; done
+test ! -s "$art/pending.tsv"
 TEST

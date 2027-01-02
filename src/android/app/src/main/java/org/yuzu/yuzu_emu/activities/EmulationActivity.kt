@@ -133,6 +133,9 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         Log.warning("[EmulationActivity] ROM swap stop timed out; retrying native stop and continuing to wait")
         NativeLibrary.stopEmulation()
         scheduleRomSwapStopTimeout()
+        // The stop may have been reported to another instance of this activity
+        acknowledgeIdleNativeStop()
+        launchPendingRomSwap(force = false)
     }
 
     private fun scheduleRomSwapStopTimeout() {
@@ -440,7 +443,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     // onEmulationStopped only comes for a game that booted: none when the activity was recreated
     // after Android killed the process and the new intent arrived before its game started.
     private fun acknowledgeIdleNativeStop() {
-        if (!romSwapNativeStopped && !NativeLibrary.isRunning() && !NativeLibrary.isPaused()) {
+        if (!romSwapNativeStopped && !NativeLibrary.isActive()) {
             romSwapNativeStopped = true
             Log.info("[EmulationActivity] ROM swap: no game running, native stop not awaited")
         }
@@ -464,6 +467,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     }
 
     private fun applyGameLaunchIntent(intent: Intent) {
+        exitingToFrontend = false
         hasEmulationSession = true
         processHasEmulationSession = true
         emulationViewModel.setIsEmulationStopping(false)
@@ -621,9 +625,9 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         }
         Log.info("[EmulationActivity] Select+Start: leaving the game")
         exitingToFrontend = true
-        if (currentEmulationFragment()?.exitGame() != true &&
-            !NativeLibrary.isRunning() && !NativeLibrary.isPaused()
-        ) {
+        currentEmulationFragment()?.exitGame()
+        // A game booting or playing reports its stop, see onEmulationStopped
+        if (!NativeLibrary.isActive()) {
             processSessionGame = null
             finishAffinity()
         }

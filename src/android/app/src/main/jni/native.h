@@ -43,8 +43,11 @@ public:
 
     bool IsRunning() const;
     bool IsPaused() const;
+    bool IsActive();
+    std::string GpuVendor();
     void PauseEmulation();
     void UnPauseEmulation();
+    std::unique_lock<std::timed_mutex> BeginRun();
     void HaltEmulation();
     void RunEmulation();
     void ShutdownEmulation();
@@ -86,6 +89,7 @@ private:
     Core::SystemResultStatus m_load_result{Core::SystemResultStatus::ErrorNotInitialized};
     std::atomic<bool> m_is_running = false;
     std::atomic<bool> m_is_paused = false;
+    std::atomic<bool> m_stop_requested = false;
     Common::Android::SoftwareKeyboard::AndroidKeyboard* m_software_keyboard{};
     std::unique_ptr<FileSys::ManualContentProvider> m_manual_provider;
     int m_applet_id{1};
@@ -98,6 +102,8 @@ private:
     // Synchronization
     std::condition_variable_any m_cv;
     mutable std::mutex m_mutex;
+    // Held by a run from before its boot until after its shutdown
+    std::timed_mutex m_run_mutex;
 
     // Program index for next boot
     std::atomic<s32> m_next_program_index = -1;

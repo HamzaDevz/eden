@@ -220,6 +220,11 @@ object NativeLibrary {
     external fun isRunning(): Boolean
 
     /**
+     * Returns true from the moment a game starts booting until it has fully shut down.
+     */
+    external fun isActive(): Boolean
+
+    /**
      * Returns true if emulation is paused.
      */
     external fun isPaused(): Boolean
@@ -467,7 +472,11 @@ object NativeLibrary {
         sEmulationActivity = WeakReference(emulationActivity)
     }
 
-    fun clearEmulationActivity() {
+    fun clearEmulationActivity(emulationActivity: EmulationActivity?) {
+        // Another instance may have registered since, for a game launched from outside Eden
+        if (sEmulationActivity.get() !== emulationActivity) {
+            return
+        }
         Log.debug("[NativeLibrary] Unregistering EmulationActivity.")
         sEmulationActivity.clear()
     }
@@ -475,19 +484,19 @@ object NativeLibrary {
     @Keep
     @JvmStatic
     fun onEmulationStarted() {
-        sEmulationActivity.get()!!.onEmulationStarted()
+        sEmulationActivity.get()?.onEmulationStarted()
     }
 
     @Keep
     @JvmStatic
     fun onEmulationStopped(status: Int) {
-        sEmulationActivity.get()!!.onEmulationStopped(status)
+        sEmulationActivity.get()?.onEmulationStopped(status)
     }
 
     @Keep
     @JvmStatic
     fun onProgramChanged(programIndex: Int) {
-        sEmulationActivity.get()!!.onProgramChanged(programIndex)
+        sEmulationActivity.get()?.onProgramChanged(programIndex)
     }
 
     /**

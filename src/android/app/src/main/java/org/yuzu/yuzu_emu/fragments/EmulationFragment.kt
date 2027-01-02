@@ -416,7 +416,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
         emulationState = EmulationState(game!!.path) {
             return@EmulationState driverViewModel.isInteractionAllowed.value &&
-                !isStoppingForRomSwap
+                !isStoppingForRomSwap &&
+                !emulationViewModel.isEmulationStopping.value
         }
     }
 
@@ -1085,7 +1086,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 ViewUtils.hideView(binding.loadingNintendoLogo)
                 ViewUtils.hideView(binding.loadingSwitchAnimation)
 
-                emulationState.updateSurface()
+                if (this::emulationState.isInitialized) {
+                    emulationState.updateSurface()
+                }
 
                 updateCheatsMenuEntry()
                 updateShowStatsOverlay()
@@ -1167,6 +1170,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
         driverViewModel.isInteractionAllowed.collect(viewLifecycleOwner) {
             if (it &&
+                this::emulationState.isInitialized &&
                 !isStoppingForRomSwap &&
                 !NativeLibrary.isRunning() &&
                 !NativeLibrary.isPaused()
@@ -1866,7 +1870,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     override fun onDetach() {
         if (!hasNewerEmulationFragment()) {
-            NativeLibrary.clearEmulationActivity()
+            NativeLibrary.clearEmulationActivity(emulationActivity)
         }
         super.onDetach()
     }
@@ -2314,6 +2318,10 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         Log.debug("[EmulationFragment] Surface changed. Resolution: " + width + "x" + height)
+        // Waiting for the previous game to stop: the fragment of the new game will get its own surface
+        if (!this::emulationState.isInitialized) {
+            return
+        }
         if (!emulationStarted) {
             emulationStarted = true
 

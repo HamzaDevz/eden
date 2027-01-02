@@ -198,8 +198,21 @@ bool EmulationSession::IsRunning() const {
     return m_is_running;
 }
 
+bool EmulationSession::IsActive() {
+    return !std::unique_lock(m_run_mutex, std::try_to_lock).owns_lock();
+}
+
 bool EmulationSession::IsPaused() const {
     return m_is_running && m_is_paused;
+}
+
+std::string EmulationSession::GpuVendor() {
+    // The GPU goes away under the mutex. Asked by the main thread: no answer rather than a wait.
+    std::unique_lock lock(m_mutex, std::try_to_lock);
+    if (!lock.owns_lock() || !m_is_running) {
+        return {};
+    }
+    return m_system.GPU().Renderer().GetDeviceVendor();
 }
 
 const Core::PerfStatsResults& EmulationSession::PerfStats() {
@@ -409,7 +422,18 @@ void EmulationSession::UnPauseEmulation() {
     m_is_paused = false;
 }
 
+std::unique_lock<std::timed_mutex> EmulationSession::BeginRun() {
+    // One game at a time: a run asked for while another one boots, plays or shuts down ends that one first.
+    std::unique_lock lock(m_run_mutex, std::defer_lock);
+    while (!lock.try_lock_for(std::chrono::milliseconds(100))) {
+        HaltEmulation();
+    }
+    m_stop_requested = false;
+    return lock;
+}
+
 void EmulationSession::HaltEmulation() {
+    m_stop_requested = true;
     m_is_running = false;
     // Never waits for the mutex: a stop under way holds it while the game shuts down, and the
     // main thread asks again meanwhile on a ROM swap (ANR of 11/11).
@@ -424,8 +448,14 @@ void EmulationSession::HaltEmulation() {
 void EmulationSession::RunEmulation() {
     {
         std::scoped_lock lock(m_mutex);
-        m_is_running = true;
         m_load_stop = std::stop_source{};
+        m_is_paused = false;
+        m_is_running = true;
+        // Asked to stop while the game was loading: same way out as a stop during the shader build.
+        if (m_stop_requested) {
+            m_is_running = false;
+            m_load_stop.request_stop();
+        }
     }
 
     // Load the disk shader cache.
@@ -548,6 +578,7 @@ static Core::SystemResultStatus RunEmulation(const std::string& filepath,
         return Core::SystemResultStatus::ErrorLoader;
     }
 
+    const auto run_lock = EmulationSession::GetInstance().BeginRun();
     SCOPE_EXIT {
         EmulationSession::GetInstance().ShutdownEmulation();
     };
@@ -965,6 +996,10 @@ jboolean Java_org_yuzu_yuzu_1emu_NativeLibrary_isRunning(JNIEnv* env, jclass cla
     return static_cast<jboolean>(EmulationSession::GetInstance().IsRunning());
 }
 
+jboolean Java_org_yuzu_yuzu_1emu_NativeLibrary_isActive(JNIEnv* env, jclass clazz) {
+    return static_cast<jboolean>(EmulationSession::GetInstance().IsActive());
+}
+
 jboolean Java_org_yuzu_yuzu_1emu_NativeLibrary_isPaused(JNIEnv* env, jclass clazz) {
     return static_cast<jboolean>(EmulationSession::GetInstance().IsPaused());
 }
@@ -1074,8 +1109,7 @@ jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getCpuBackend(JNIEnv* env, jclass 
 }
 
 jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getGpuDriver(JNIEnv* env, jobject jobj) {
-    return Common::Android::ToJString(
-        env, EmulationSession::GetInstance().System().GPU().Renderer().GetDeviceVendor());
+    return Common::Android::ToJString(env, EmulationSession::GetInstance().GpuVendor());
 }
 
 jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getCpuSummary(JNIEnv* env, jobject /*jobj*/) {

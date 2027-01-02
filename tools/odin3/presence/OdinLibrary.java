@@ -96,7 +96,9 @@ public final class OdinLibrary {
                 "--max-filesize", Integer.toString(limit), "--", url).start();
         try (InputStream in = p.getInputStream()) {
             byte[] data = in.readNBytes(limit + 1);
-            if (data.length > limit || p.waitFor() != 0) throw new IOException("download failed");
+            if (data.length > limit) throw new IOException("download too large");
+            int status = p.waitFor();
+            if (status != 0) throw new IOException("curl exit " + status);
             return data;
         } catch (InterruptedException e) {
             throw new IOException(e);
@@ -360,7 +362,8 @@ public final class OdinLibrary {
     public static void main(String[] args) throws Exception {
         try {
             if (android.system.Os.getuid() == 0) {
-                android.system.Os.setgid(2000);
+                // The boot service lacks the adb shell’s supplementary inet group.
+                android.system.Os.setgid(3003); // AID_INET, needed for DNS and HTTPS after dropping root
                 android.system.Os.setuid(2000);
             }
             new OdinLibrary(new File(args[0])).run();
